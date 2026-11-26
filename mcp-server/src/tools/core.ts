@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, custom, zUuid, type Ctx } from "./helpers.js";
+import { endpoint, custom, zUuid, fileUploadEndpoint, type Ctx } from "./helpers.js";
 
 export function registerCoreTools(server: McpServer, ctx: Ctx) {
   custom(
@@ -137,4 +137,46 @@ export function registerCoreTools(server: McpServer, ctx: Ctx) {
   );
   endpoint(server, ctx, "get_draft", "Get a draft by ID.", "GET", "/api/v1/drafts/:id", { id: zUuid });
   endpoint(server, ctx, "delete_draft", "Delete a draft.", "DELETE", "/api/v1/drafts/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Stores & users (admin) ----------
+  endpoint(server, ctx, "delete_store", "Delete a store (super admin). Irreversible — confirm with the user first.", "DELETE", "/api/v1/stores/:id", { id: zUuid });
+  endpoint(
+    server,
+    ctx,
+    "create_store_user",
+    "Create a user inside a store (super admin).",
+    "POST",
+    "/api/v1/stores/:id/users",
+    { id: zUuid.describe("Store id"), name: z.string(), email: z.string().email(), password: z.string().min(8), phone: z.string().optional(), role: z.string().optional().describe("e.g. owner, admin, staff, cashier") },
+  );
+  endpoint(
+    server,
+    ctx,
+    "update_draft",
+    "Update a saved draft (title and/or its JSON data).",
+    "PUT",
+    "/api/v1/drafts/:id",
+    { id: zUuid, title: z.string().optional(), data: z.any().optional().describe("Draft payload (any JSON)") },
+  );
+
+  // ---------- Business logo & signature ----------
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "upload_business_logo",
+    "Upload the business logo shown on invoices (PNG/JPG as file_base64 + file_name).",
+    "/api/v1/business/upload-logo",
+    { aspect_ratio: z.string().optional().describe("e.g. square, wide") },
+    { field: "logo", defaultFileName: "logo.png" },
+  );
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "upload_business_signature",
+    "Upload the authorised signature image printed on invoices (PNG/JPG as file_base64 + file_name).",
+    "/api/v1/business/upload-signature",
+    {},
+    { field: "signature", defaultFileName: "signature.png" },
+  );
+  endpoint(server, ctx, "remove_business_logo", "Remove the business logo.", "DELETE", "/api/v1/business/logo");
 }

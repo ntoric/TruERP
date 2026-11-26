@@ -1,7 +1,7 @@
 {
   "name": "truerp-mcp-server",
-  "version": "1.0.0",
-  "description": "MCP server exposing the TruERP billing/ERP REST API as tools (parties, products, inventory, sales, purchase, payments, notes, expenses, cash & bank, profit distribution, reports, HR & payroll, accounting, GST).",
+  "version": "2.0.0",
+  "description": "MCP server exposing the TruERP billing/ERP REST API (700+ tools) to ChatGPT, Claude, Gemini and custom agents over stdio, Streamable HTTP and SSE, with OAuth 2.1.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -10,9 +10,11 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "node dist/test-server.js",
+    "start:http": "node dist/index.js --transport http",
+    "test": "npm run build && node dist/test-server.js",
     "dev": "tsc --watch",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "list-tools": "node dist/index.js --list-tools"
   },
   "engines": {
     "node": ">=18"
@@ -20,10 +22,16 @@
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"
-  }
+  },
+  "files": [
+    "dist",
+    "chatgpt-actions-openapi.json",
+    "README.md"
+  ]
 }

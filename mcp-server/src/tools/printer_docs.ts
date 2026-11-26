@@ -58,4 +58,35 @@ export function registerPrinterDocsTools(server: McpServer, ctx: Ctx) {
   // ---- Documents ----
   endpoint(server, ctx, "list_documents", "List uploaded files and attachments.", "GET", "/api/v1/documents", { entity_type: z.string().optional(), entity_id: zUuid.optional() });
   endpoint(server, ctx, "delete_document", "Delete an uploaded document file.", "DELETE", "/api/v1/documents/:id", { id: zUuid }, { destructive: true });
+
+  endpoint(
+    server,
+    ctx,
+    "generate_barcode",
+    "Generate a barcode as SVG markup.",
+    "POST",
+    "/api/v1/documents/barcode",
+    { type: z.string().optional().describe("code128 (default), ean13, ean8, upc…"), value: z.string() },
+    { readOnly: true },
+  );
+  endpoint(
+    server,
+    ctx,
+    "generate_qrcode",
+    "Generate a QR code as SVG markup (e.g. a UPI payment link).",
+    "POST",
+    "/api/v1/documents/qrcode",
+    { data: z.string(), size: z.number().int().optional().describe("Pixels (default 256)") },
+    { readOnly: true },
+  );
+  endpoint(
+    server,
+    ctx,
+    "bulk_export_pdfs",
+    "Export several invoices or quotations as PDFs (returns the export result / links).",
+    "POST",
+    "/api/v1/documents/bulk-export",
+    { document_type: z.enum(["invoice", "quotation"]), ids: z.array(zUuid).min(1) },
+    { readOnly: true },
+  );
 }

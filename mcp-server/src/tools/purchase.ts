@@ -1,19 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  endpoint,
-  downloadEndpoint,
-  zUuid,
-  zDate,
-  zPage,
-  zPerPage,
-  zSearch,
-  zFromToDate,
-  zPaymentMode,
-  zPaymentSplits,
-  zAdditionalChargeItems,
-  type Ctx,
-} from "./helpers.js";
+import { endpoint, downloadEndpoint, zUuid, zDate, zPage, zPerPage, zSearch, zFromToDate, zPaymentMode, zPaymentSplits, zAdditionalChargeItems, fileUploadEndpoint, type Ctx } from "./helpers.js";
 
 const zOrderItem = z.object({
   description: z.string(),
@@ -278,4 +265,50 @@ export function registerPurchaseTools(server: McpServer, ctx: Ctx) {
     { id: zUuid },
   );
   endpoint(server, ctx, "delete_purchase_return", "Delete a purchase return.", "DELETE", "/api/v1/purchase-returns/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Bill documents ----------
+  downloadEndpoint(server, ctx, "download_purchase_bill_pdf", "Download a purchase bill as PDF.", "/api/v1/purchase/bills/:id/download-pdf", { id: zUuid }, "purchase-bill.pdf");
+  endpoint(server, ctx, "get_purchase_bill_invoice_file", "Metadata of the vendor's original bill file attached to a purchase bill.", "GET", "/api/v1/purchase/bills/:id/invoice-file", { id: zUuid });
+  downloadEndpoint(server, ctx, "download_purchase_bill_invoice_file", "Download the vendor's original bill file attached to a purchase bill.", "/api/v1/purchase/bills/:id/invoice-file/serve", { id: zUuid }, "vendor-bill");
+  downloadEndpoint(server, ctx, "download_purchase_bills_pdf_zip", "Download several purchase bills as PDFs in one ZIP.", "/api/v1/purchase/bills/download-pdf", { ids: z.array(zUuid).min(1) }, "purchase-bills.zip", "POST");
+  downloadEndpoint(server, ctx, "download_purchase_bills_source_zip", "Download the vendors' original bill files for several purchase bills as one ZIP.", "/api/v1/purchase/bills/download-source", { ids: z.array(zUuid).min(1) }, "vendor-bills.zip", "POST");
+  endpoint(
+    server,
+    ctx,
+    "print_purchase_bill_labels",
+    "Generate barcode labels for the items of a purchase bill.",
+    "POST",
+    "/api/v1/purchase/bills/labels",
+    {
+      bill_id: zUuid,
+      item_quantities: z.record(z.number()).optional().describe("item_id → label count (0 skips; default = billed quantity)"),
+      config: z.record(z.any()).optional().describe("Label layout options (size, fields)"),
+      format: z.enum(["json", "html"]).optional(),
+      preview: z.boolean().optional(),
+    },
+    { readOnly: true },
+  );
+
+  // ---------- Import & AI parsing ----------
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "import_purchase_bills_csv",
+    "Import purchase bills from a CSV file (pass the CSV text as csv_data).",
+    "/api/v1/purchase/bills/import/csv",
+    {
+      default_vendor: z.string().optional(),
+      import_unmatched: z.enum(["true", "false"]).optional().describe("Create items that don't match a product"),
+      snapshot_html: z.enum(["true", "false"]).optional(),
+    },
+  );
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "parse_purchase_bill_with_ai",
+    "Read a vendor bill photo/PDF with AI and return the extracted vendor, bill number, dates, items and totals (nothing is saved; review, then create_purchase_bill). Needs the AI integration configured.",
+    "/api/v1/purchase/parse-bill-ai",
+    {},
+    { field: "image", defaultFileName: "bill.jpg", readOnly: true },
+  );
 }

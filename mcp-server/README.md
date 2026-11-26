@@ -1,161 +1,126 @@
 # TruERP MCP Server
 
-A Model Context Protocol (MCP) server that exposes the complete TruERP billing/ERP REST API as **526 tools** for AI clients (Claude Desktop, Cursor, Windsurf, ChatGPT, custom agents, etc.) with native **OAuth 2.0 authentication** and dual transport support (**stdio** and **HTTP/SSE**).
+Model Context Protocol server that exposes the TruERP billing/ERP API as **723 tools** in 26 toolsets, for ChatGPT, Claude, Gemini, Cursor and your own agents (e.g. Goosebot).
 
-## Covered Domains (100% Backend API Coverage)
+- **Transports:** stdio (local clients) · **Streamable HTTP at `/mcp`** (current MCP spec) · legacy HTTP+SSE at `/sse`
+- **Auth:** OAuth 2.1 per the MCP authorization spec — protected-resource metadata (RFC 9728), authorization-server metadata (RFC 8414), dynamic client registration (RFC 7591), PKCE S256, refresh rotation, scoped 1-hour tokens. Client credentials for service agents.
+- **Per-connection tool selection:** `…/mcp?toolsets=essentials`, `?readonly=true`, `?include=` / `?exclude=`
+- **ChatGPT deep research / company knowledge:** `search` and `fetch` tools
 
-- **Core**: profile, stores, business profile, user management, notifications, drafts
-- **OAuth 2.0**: OAuth clients, OAuth metadata, userinfo, token revocation
-- **Parties**: customers/vendors, ledgers, aging, loyalty, statements
-- **Products**: products, variants, images, units, item codes, PLU
-- **Categories**: product categories + expense categories
-- **Inventory**: stock balance/valuation/entries/transfers/adjustments, reservations, low-stock alerts, serial numbers, snapshots
-- **Warehouses**: warehouse CRUD, per-warehouse stock
-- **Purchase**: orders, receipts (GRN), bills, returns
-- **Sales**: invoices, quotations, sales returns, delivery challans
-- **Payments**: payment-in, payment-out, payment splits
-- **Credit & Debit Notes**: full lifecycle with allocations
-- **Expenses**: expenses + categories
-- **Cash & Bank**: bank accounts, transactions, transfers, payment-method mappings, cash-bank summary
-- **Partners & Profit**: partner allocations, profit distributions
-- **Reports**: dashboard, daily/periodic, P&L, bill-wise & daily profit, stock, sales, tax, revenue, outstanding, customer, product, category, payment, inventory reports
-- **GST & Tax**: summary, GSTR-1/2/3B (+ portal exports), e-invoice, e-way bill, ITC, filings, tax periods/rates/rules/exemptions, GSTIN validation, HSN semantic search, tax calculators
-- **HR & Payroll**: staff, attendance, deductions, advances, extras, payroll runs & partial payments
-- **Accounting**: chart of accounts, journal entries, trial balance, P&L, balance sheet, general ledger, bank reconciliation
-- **Marketing**: SMS campaigns, email campaigns, WhatsApp campaigns (CRUD, send, schedule, stats)
-- **Developer Settings & DB**: developer settings, test email/whatsapp/sms, database maintenance (VACUUM schedule), database backups (S3, Mega, GDrive, local dump download)
-- **Security & Audit**: security audit logs, stats, export, archiving, retention policies
-- **Admin Notifications & Announcements**: event registry, external channels (SMTP, Telegram, WhatsApp, SMS, Push), broadcasts, delivery logs, in-app announcements
-- **Support & Customer Portal**: user support requests, admin ticket triage, customer portal settings, access provisioning, customer portal client APIs (login, invoices, payments, statements, tickets)
-- **Printer & Documents**: ESC/POS thermal printing, document printing, print preview, barcode label preview, document attachments
-- **Migration & Imports**: async migration jobs, per-entity CSV importers (categories, inventory, sales, purchases, bank accounts, staff, daybook, etc.), myBillBook migration
-- **User Management & 2FA**: 2FA status/setup/enable/disable, password management, profile update, activity logs, page feature toggles
-- **POS**: sessions, cash in/out movements, drafts, offline sync
+The full connection guide for ChatGPT, Claude, Gemini and Goosebot is `docs/TruERP-MCP-Integration-Guide.pdf` in the repository root.
 
----
-
-## OAuth 2.0 Authentication
-
-The application features full OAuth 2.0 (RFC 6749, RFC 7636 PKCE, RFC 8414 metadata) implemented in both the Go backend and the MCP server.
-
-### Supported Grant Types:
-1. **Authorization Code with PKCE (`S256` and `plain`)**:
-   - Interactive consent page at `/api/v1/oauth/authorize`
-   - Issues authorization codes with 10-minute expiry
-   - Exchanges code + `code_verifier` for access token + refresh token
-2. **Client Credentials**:
-   - Machine-to-machine / server-to-server MCP agent authentication
-   - Authenticates via `client_id` + `client_secret`
-3. **Refresh Token**:
-   - Automatic token rotation with 30-day token lifetime
-4. **Resource Owner Password Credentials**:
-   - Authenticates via user email + password (+ optional TOTP)
-
-### OAuth 2.0 Endpoints:
-- `GET /.well-known/oauth-authorization-server` (RFC 8414 discovery)
-- `GET /api/v1/oauth/authorize` (OAuth authorization consent & login UI)
-- `POST /api/v1/oauth/authorize` (Process authorization and issue code)
-- `POST /api/v1/oauth/token` (Issue access & refresh tokens)
-- `GET /api/v1/oauth/userinfo` (OpenID/OAuth user profile claims)
-- `POST /api/v1/oauth/revoke` (Revoke tokens)
-- `GET /api/v1/oauth/clients` (Manage OAuth client applications)
-
-Default seeded client:
-- **Client ID**: `truerp-mcp-client`
-- **Client Secret**: `truerp-mcp-secret`
-- **Redirect URIs**: `http://localhost:3000/callback,http://localhost:8089/callback,https://oauth.pstmn.io/v1/callback`
-- **Scopes**: `read write admin erp`
-
----
-
-## Transport Modes
-
-### 1. Stdio Transport (Default)
-Used for process-based AI clients like Claude Desktop, Cursor, or Windsurf running on the local system.
+## Quick start
 
 ```bash
 cd mcp-server
-npm run build
-node dist/index.js
+npm ci && npm run build
+npm test                                   # 25 integration checks against a fake local backend
+
+# local stdio (Claude Desktop / Cursor / Gemini CLI start it themselves)
+TRUERP_API_URL=http://localhost:8088 TRUERP_EMAIL=you@example.com TRUERP_PASSWORD=… node dist/index.js
+
+# remote HTTP server
+TRUERP_API_URL=http://localhost:8088 MCP_PUBLIC_URL=https://mcp.example.com node dist/index.js --transport http --port 8089
+
+node dist/index.js --list-tools            # catalog (R = read-only, W = writes, D = destructive)
 ```
 
-### 2. HTTP / Server-Sent Events (SSE) Remote Transport
-Used for remote AI clients, web agents, multi-user deployments, or network access with OAuth 2.0 Bearer authentication.
+Docker: `docker build -t truerp-mcp-server . && docker run --env-file .env -p 8089:8089 truerp-mcp-server` (see `.env.example`, `docker-compose.example.yml`).
 
-```bash
-cd mcp-server
-npm run build
-node dist/index.js --transport sse --port 8089 --host 0.0.0.0
-```
+## Endpoints (HTTP mode)
 
-When running in SSE mode:
-- **SSE Endpoint**: `http://localhost:8089/sse` (Requires `Authorization: Bearer <token>`)
-- **Messages Endpoint**: `http://localhost:8089/messages`
-- **OAuth Discovery**: `http://localhost:8089/.well-known/oauth-authorization-server`
-- **OAuth Authorize**: `http://localhost:8089/oauth/authorize`
-- **OAuth Token**: `http://localhost:8089/oauth/token`
-- **Health Check**: `http://localhost:8089/health`
+| Path | Purpose |
+|---|---|
+| `POST/GET/DELETE /mcp` | Streamable HTTP MCP endpoint (use this) |
+| `GET /sse`, `POST /messages` | Legacy HTTP+SSE |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | RFC 9728 metadata (clients find the auth server here) |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata |
+| `/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`, `/oauth/userinfo` | Proxied to the backend, so only this origin must be public |
+| `GET /health`, `GET /ready` | Liveness; readiness (also checks the backend) |
+| `GET /openapi.json` | Schema for ChatGPT *Custom GPT Actions* (secondary option) |
 
----
+Staff chat connections also send `X-Chat-Identity` (see below).
 
-## Environment Configuration
+Every `/mcp` and `/sse` request needs `Authorization: Bearer <token>`; without one the server answers `401` with `WWW-Authenticate: Bearer resource_metadata="…"`, which starts the OAuth flow in ChatGPT, Claude and Gemini CLI. Sessions are bound to the user who opened them.
 
-| Variable | Transport | Description |
+## Connection options
+
+| Query parameter | Example | Effect |
 |---|---|---|
-| `TRUERP_API_URL` | all | Backend base URL (default: `http://localhost:8088`) |
-| `TRUERP_OAUTH_TOKEN` | all | Pre-issued OAuth 2.0 Bearer token |
-| `TRUERP_OAUTH_CLIENT_ID` | all | OAuth 2.0 Client ID (default: `truerp-mcp-client`) |
-| `TRUERP_OAUTH_CLIENT_SECRET` | all | OAuth 2.0 Client Secret (default: `truerp-mcp-secret`) |
-| `TRUERP_OAUTH_REFRESH_TOKEN` | all | OAuth 2.0 Refresh Token for auto-renewal |
-| `TRUERP_EMAIL` | all | Account email for password login |
-| `TRUERP_PASSWORD` | all | Account password for password login |
-| `TRUERP_TOTP_CODE` | all | 2FA code if account has TOTP enabled |
-| `TRUERP_STORE_ID` | all | `X-Store-ID` header for super-admin store scoping |
-| `MCP_TRANSPORT` | all | `stdio` (default) or `sse` |
-| `MCP_PORT` | sse | Port for HTTP/SSE transport (default: `8089`) |
-| `MCP_HOST` | sse | Host for HTTP/SSE transport (default: `0.0.0.0`) |
+| `toolsets` | `?toolsets=essentials,gst` | Only these toolsets/presets (default: all) |
+| `readonly` | `?readonly=true` | Hide every tool that can change data |
+| `include` / `exclude` | `?exclude=delete_invoice` | Add/remove individual tools |
+| `store_id` | `?store_id=<uuid>` | Store for super admins (same as `X-Store-ID`) |
 
----
+Toolsets: `search, core, parties, products, inventory, purchase, sales, money, cashbank, reports, hr, accounting, misc, marketing, developer, audit, admin_notifications, support_portal, printer_docs, migration, user_mgmt, oauth, b2b_shop, compliance, notifications, settings`. Preset `essentials` = 55 everyday tools — recommended for ChatGPT, Claude and Gemini.
 
-## MCP Client Configuration
+## OAuth scopes
 
-### Claude Desktop / Cursor (Stdio Transport with OAuth Client Credentials)
-Add to your `mcp.json` or `claude_desktop_config.json`:
+| Scope | Allows |
+|---|---|
+| `read` | GET endpoints plus read-only computations (HSN search, GST calculator, stock check) |
+| `write` | read + creating/changing records |
+| `admin` | write + super-admin endpoints (stores, OAuth clients, importers, backups). Unticked by default on the consent page |
+| `erp` | legacy alias of read + write |
+| `customer` | agent clients only: exchange a verified identity for one customer's portal token |
+| `staff_chat` | agent clients only: act as the staff member who linked the chat |
 
-```json
-{
-  "mcpServers": {
-    "truerp": {
-      "command": "node",
-      "args": ["/absolute/path/to/billbook_clone/mcp-server/dist/index.js"],
-      "env": {
-        "TRUERP_API_URL": "http://localhost:8088",
-        "TRUERP_OAUTH_CLIENT_ID": "truerp-mcp-client",
-        "TRUERP_OAUTH_CLIENT_SECRET": "truerp-mcp-secret"
-      }
-    }
-  }
-}
-```
+## Environment
 
-### Remote MCP Client / Web Agent (HTTP/SSE Transport with OAuth 2.0 Bearer)
-Start the SSE server:
-```bash
-TRUERP_API_URL=http://localhost:8088 node mcp-server/dist/index.js --transport sse --port 8089
-```
+| Variable | Default | Notes |
+|---|---|---|
+| `TRUERP_API_URL` | `http://localhost:8088` | Backend URL |
+| `MCP_TRANSPORT` / `--transport` | `stdio` | `stdio` or `http` (`sse` accepted) |
+| `MCP_PORT`, `MCP_HOST` | `8089`, `0.0.0.0` | |
+| `MCP_PUBLIC_URL` | from Host / X-Forwarded-* | Set in production (exact https origin) |
+| `MCP_TOOLSETS`, `MCP_READ_ONLY`, `MCP_INCLUDE_TOOLS`, `MCP_EXCLUDE_TOOLS` | all | Server defaults; connections may narrow, not widen, read-only |
+| `MCP_DEFAULT_PAGE_SIZE` | `25` | Injected into list tools when the model omits page/per_page |
+| `MCP_STATELESS` | `false` | No sessions; any replica serves any request |
+| `MCP_SESSION_TTL_MINUTES`, `MCP_MAX_SESSIONS` | `30`, `1000` | |
+| `MCP_CORS_ORIGINS` | `*` | Browser clients only; ChatGPT/Claude call server-to-server |
+| `MCP_MAX_RESULT_CHARS`, `MCP_MAX_DOWNLOAD_MB`, `MCP_MAX_UPLOAD_MB` | `60000`, `10`, `20` | |
+| `TRUERP_APP_URL` | — | Frontend base for links returned by `search`/`fetch` |
+| `TRUERP_PUBLIC_API_URL` | — | Backend public URL written into `/openapi.json` |
+| `MCP_ALLOW_ANONYMOUS` | `false` | Dev only: token-less requests use the server credentials below |
+| `TRUERP_EMAIL`, `TRUERP_PASSWORD`, `TRUERP_TOTP_CODE` | — | stdio login (password grant) |
+| `TRUERP_OAUTH_TOKEN`, `TRUERP_OAUTH_REFRESH_TOKEN` | — | stdio pre-issued tokens |
+| `TRUERP_OAUTH_CLIENT_ID`, `TRUERP_OAUTH_CLIENT_SECRET`, `TRUERP_OAUTH_SCOPES` | — | stdio client credentials (client must be bound to a user) |
+| `TRUERP_STORE_ID` | — | stdio `X-Store-ID` |
 
-Configure your remote MCP client with:
-- **SSE URL**: `http://localhost:8089/sse`
-- **Authorization**: `Bearer <oauth-access-token>`
-- **OAuth Discovery**: `http://localhost:8089/.well-known/oauth-authorization-server`
+Backend variables: `OAUTH_MCP_CLIENT_SECRET` (rotates the seeded `truerp-mcp-client` secret — set it in production), `OAUTH_DCR_ENABLED` (default `true`), `OAUTH_ISSUER_URL`.
 
----
+## Service agents (client credentials)
 
-## Build and Testing
+`client_credentials` is only issued to confidential clients **bound to a user**. Create a least-privilege user, then:
 
 ```bash
-cd mcp-server
-npm install
-npm run build
-npm test
+curl -X POST https://api.example.com/api/v1/oauth/clients -H "Authorization: Bearer <super-admin token>" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"goosebot","client_name":"Goosebot","grant_types":"client_credentials","scopes":"read","user_id":"<service-user-uuid>"}'
+# → {"client_id":"goosebot","client_secret":"…"}   (shown once; rotate with POST /api/v1/oauth/clients/goosebot/rotate-secret)
 ```
+
+## Customer-facing bots (WhatsApp / Telegram)
+
+The opt-in `customer` toolset (`…/mcp?toolsets=customer`, never part of "all") lets a bot act for **one verified customer**. Its tools are `my_account`, `my_invoices`, `my_invoice`, `my_invoice_pdf`, `my_payments`, `my_loyalty`, `my_statements`, `my_statement_pdf`, `my_support_tickets` and `create_my_support_ticket`.
+
+1. Create a client with `"scopes":"customer"` and `"grant_types":"client_credentials"`, bound to a service user and store. The backend refuses to mix `customer` with other scopes, and a `customer` token cannot call any staff endpoint.
+2. Each tool takes `customer_identity`, which the agent platform pins from the channel's verified identity: `phone:+91…` (WhatsApp sender, or a Telegram contact the user shared about themselves) and/or `telegram:<user id>` (a customer who linked through the store's Telegram bot). Goosebot: pin `{{contact.verified_identity}}`.
+3. The server calls `POST /api/v1/oauth/customer-token` to swap the agent token and identity for a 15-minute portal token for that one party (cached). It then calls `/api/v1/portal/*`, which filters every query by that party.
+
+No match or several matches → `CUSTOMER_NOT_IDENTIFIED`; the bot should offer the Telegram share-phone button or a human.
+
+## Staff chat (owners, managers, staff on WhatsApp / Telegram)
+
+A staff bot acts as **the staff member who linked the chat**, with that user's own role, store and permissions. A phone number alone never opens a staff account.
+
+1. Create a client with `"scopes":"staff_chat"` and `"grant_types":"client_credentials"`, bound to a service user and store. Its token can't call any staff endpoint by itself.
+2. The agent platform sends the chat's verified identity on every request in the **`X-Chat-Identity`** header (`telegram:<id>` and/or `phone:+91…`). Goosebot: add the header `X-Chat-Identity` = `{{contact.verified_identity}}` on the MCP server.
+3. Each staff member links their chat once. They open **TruERP → user menu → Chat access**, choose *View only*, *View and make changes* or (super admins) *Full admin*, and send `link ABCD-EFGH` to the bot. The `link_my_chat` tool redeems the code, which is single-use and expires in 10 minutes.
+4. For every request the server exchanges the agent token plus the identity for a 15-minute token for that user (`POST /api/v1/oauth/staff-token`). Tools then run exactly as if that user were signed in, so role checks, store scoping and the audit log all apply.
+
+On these connections the `link_my_chat`, `unlink_my_chat` and `my_chat_access` tools are always added. An unlinked chat gets `STAFF_NOT_LINKED` from every other tool; a channel without a verified identity gets `STAFF_NOT_IDENTIFIED`. Sessions are bound to the chat, so one chat can never use another's session. Deactivating the user cuts access immediately. Unlinking (from the chat, or in Chat access, where owners can also see and remove everyone's links) takes effect within 15 minutes.
+
+## Development
+
+`src/index.ts` CLI · `src/server-http.ts` HTTP transports & OAuth proxy · `src/registry.ts` toolsets, filters, `$ref`-free schema cache · `src/client.ts` backend client · `src/tools/*.ts` one file per toolset (`helpers.ts`: `endpoint`, `downloadEndpoint`, `fileUploadEndpoint`, `mergeUpdateEndpoint`, `custom`).

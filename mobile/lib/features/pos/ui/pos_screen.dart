@@ -211,8 +211,34 @@ class _CounterState extends ConsumerState<_Counter> {
     });
   }
 
+  /// No customer on the bill: ask for their details first. Walk-in is only
+  /// the fallback when the customer doesn't share them. Returns false if the
+  /// cashier backed out.
+  Future<bool> _askCustomer() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        title: const Text('Add customer details'),
+        content: const Text('Add the customer for this bill. Use walk-in only if they don\'t want to share their details.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'walkin'), child: const Text('Use walk-in customer')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'add'), child: const Text('Add customer')),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return false;
+    if (choice == 'walkin') return true;
+    final p = await pickParty(context, type: 'customer');
+    if (p == null || !mounted) return false;
+    setState(() => _party = p);
+    return true;
+  }
+
   Future<void> _checkout() async {
     if (_cart.isEmpty) return;
+    if (_party == null && !await _askCustomer()) return;
+    if (!mounted) return;
     final sold = await showCheckoutSheet(context, session: widget.session, lines: List.of(_cart), party: _party, discount: _discount);
     if (sold != null && mounted) {
       _clear();
@@ -461,8 +487,8 @@ class _CartPanel extends ConsumerWidget {
     return Column(children: [
       ListTile(
         leading: Icon(party == null ? Icons.person_outline_rounded : Icons.person_rounded),
-        title: Text(party?.name ?? 'Walk-in customer'),
-        subtitle: party == null ? const Text('Tap to choose a customer') : Text(party!.phone),
+        title: Text(party?.name ?? 'Add customer'),
+        subtitle: party == null ? const Text('Tap to add customer details') : Text(party!.phone),
         trailing: party == null ? const Icon(Icons.chevron_right_rounded) : IconButton(onPressed: () => onParty(null), icon: const Icon(Icons.close_rounded)),
         onTap: () async {
           final p = await pickParty(context, type: 'customer');

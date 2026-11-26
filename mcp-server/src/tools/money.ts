@@ -1,17 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  endpoint,
-  downloadEndpoint,
-  zUuid,
-  zDate,
-  zPage,
-  zPerPage,
-  zSearch,
-  zFromTo,
-  zPaymentMode,
-  type Ctx,
-} from "./helpers.js";
+import { endpoint, downloadEndpoint, zUuid, zDate, zPage, zPerPage, zSearch, zFromTo, zPaymentMode, fileUploadEndpoint, type Ctx } from "./helpers.js";
 
 const zNoteItem = (billItemKey: string) =>
   z
@@ -255,4 +244,15 @@ export function registerMoneyTools(server: McpServer, ctx: Ctx) {
     },
   );
   endpoint(server, ctx, "delete_expense", "Delete an expense.", "DELETE", "/api/v1/expenses/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Cancel (keeps the document, reverses its effect) ----------
+  endpoint(server, ctx, "cancel_payment_in", "Cancel a received payment (reverses its allocation to invoices).", "POST", "/api/v1/payments/:id/cancel", { id: zUuid }, { destructive: true });
+  endpoint(server, ctx, "cancel_payment_out", "Cancel a payment made (reverses its allocation to bills).", "POST", "/api/v1/payment-outs/:id/cancel", { id: zUuid }, { destructive: true });
+  endpoint(server, ctx, "cancel_credit_note", "Cancel a credit note.", "POST", "/api/v1/credit-notes/:id/cancel", { id: zUuid }, { destructive: true });
+  endpoint(server, ctx, "cancel_debit_note", "Cancel a debit note.", "POST", "/api/v1/debit-notes/:id/cancel", { id: zUuid }, { destructive: true });
+  endpoint(server, ctx, "cancel_expense", "Cancel an expense.", "POST", "/api/v1/expenses/:id/cancel", { id: zUuid }, { destructive: true });
+
+  // ---------- CSV imports ----------
+  fileUploadEndpoint(server, ctx, "import_payments_csv", "Import payments received from a CSV file (pass the CSV text as csv_data).", "/api/v1/payments/import/csv", { import_unmatched: z.enum(["true", "false"]).optional() });
+  fileUploadEndpoint(server, ctx, "import_expenses_csv", "Import expenses from a CSV file (pass the CSV text as csv_data).", "/api/v1/expenses/import/csv");
 }

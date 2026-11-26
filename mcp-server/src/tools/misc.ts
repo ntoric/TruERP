@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, zUuid, zDate, zPage, zPerPage, type Ctx } from "./helpers.js";
+import { endpoint, zUuid, zDate, zPage, zPerPage, zPaymentMode, type Ctx } from "./helpers.js";
 
 export function registerMiscTools(server: McpServer, ctx: Ctx) {
   // ---------- POS sessions ----------
@@ -101,4 +101,28 @@ export function registerMiscTools(server: McpServer, ctx: Ctx) {
   // ---------- Offline sync status ----------
   endpoint(server, ctx, "get_sync_status", "Offline sync queue status.", "GET", "/api/v1/sync/status");
   endpoint(server, ctx, "list_pending_syncs", "List pending offline sync operations.", "GET", "/api/v1/sync/pending");
+
+  // ---------- POS held carts (drafts) ----------
+  endpoint(server, ctx, "list_pos_drafts", "List held POS carts.", "GET", "/api/v1/pos/drafts", { session_id: zUuid.optional() });
+  endpoint(server, ctx, "get_pos_draft", "Get a held POS cart.", "GET", "/api/v1/pos/drafts/:id", { id: zUuid });
+  endpoint(
+    server,
+    ctx,
+    "create_pos_draft",
+    "Hold a POS cart to resume later.",
+    "POST",
+    "/api/v1/pos/drafts",
+    { title: z.string().optional(), cart_data: z.any().describe("Cart JSON (items, discounts, party)"), party_id: zUuid.optional(), notes: z.string().optional(), session_id: zUuid.optional() },
+  );
+  endpoint(
+    server,
+    ctx,
+    "update_pos_draft",
+    "Update a held POS cart.",
+    "PUT",
+    "/api/v1/pos/drafts/:id",
+    { id: zUuid, title: z.string().optional(), cart_data: z.any().optional(), party_id: zUuid.optional(), notes: z.string().optional(), is_active: z.boolean().optional() },
+  );
+  endpoint(server, ctx, "convert_pos_draft_to_invoice", "Bill a held POS cart: creates the invoice.", "POST", "/api/v1/pos/drafts/:id/convert", { id: zUuid, payment_mode: zPaymentMode });
+  endpoint(server, ctx, "delete_pos_draft", "Discard a held POS cart.", "DELETE", "/api/v1/pos/drafts/:id", { id: zUuid });
 }

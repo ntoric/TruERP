@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, zUuid, zPage, zPerPage, zSearch, type Ctx } from "./helpers.js";
+import { endpoint, zUuid, zPage, zPerPage, zSearch, downloadEndpoint, fileUploadEndpoint, type Ctx } from "./helpers.js";
 
 const productFields = {
   name: z.string().describe("Product/service name"),
@@ -255,4 +255,33 @@ export function registerProductTools(server: McpServer, ctx: Ctx) {
     { id: zUuid, name: z.string().optional(), description: z.string().optional(), is_active: z.boolean().optional() },
   );
   endpoint(server, ctx, "delete_expense_category", "Delete an expense category.", "DELETE", "/api/v1/expense-categories/:id", { id: zUuid }, { destructive: true });
+
+  endpoint(server, ctx, "get_expense_category", "Get one expense category.", "GET", "/api/v1/expense-categories/:id", { id: zUuid });
+
+  // ---------- Export / import ----------
+  const zProductFilter = { search: zSearch, category: z.string().optional(), unit: z.string().optional() };
+  downloadEndpoint(server, ctx, "export_products_csv", "Download the product list as CSV.", "/api/v1/products/export/csv", zProductFilter, "products.csv");
+  downloadEndpoint(server, ctx, "export_products_excel", "Download the product list as Excel.", "/api/v1/products/export/excel", zProductFilter, "products.xlsx");
+  fileUploadEndpoint(server, ctx, "import_products_csv", "Import or update products from a CSV file (pass the CSV text as csv_data).", "/api/v1/products/import/csv");
+  fileUploadEndpoint(server, ctx, "import_products_excel", "Import or update products from an Excel file (file_base64 + file_name ending .xlsx).", "/api/v1/products/import/excel", {}, { defaultFileName: "products.xlsx" });
+
+  // ---------- Barcode labels ----------
+  const zLabel = {
+    quantity: z.number().int().min(1).optional(),
+    label_size: z.string().optional().describe("e.g. 50x25, 38x25, a4-65"),
+    format: z.enum(["json", "html"]).optional().describe("json (default) returns label data; html returns printable HTML"),
+    start_position: z.number().int().optional(),
+    preview: z.boolean().optional(),
+  };
+  endpoint(server, ctx, "print_product_label", "Generate barcode labels for one product.", "POST", "/api/v1/products/:id/print-label", { id: zUuid, ...zLabel }, { readOnly: true });
+  endpoint(
+    server,
+    ctx,
+    "print_product_labels",
+    "Generate barcode labels for several products.",
+    "POST",
+    "/api/v1/products/print-labels",
+    { items: z.array(z.object({ product_id: zUuid, quantity: z.number().int().min(1) })), ...zLabel },
+    { readOnly: true },
+  );
 }

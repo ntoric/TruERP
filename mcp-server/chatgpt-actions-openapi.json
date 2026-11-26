@@ -2,12 +2,13 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TruERP Billing & ERP Assistant",
-    "description": "Complete ERP integration for invoicing, products, parties, inventory, payments, and financial reports.",
+    "description": "Complete ERP integration for invoicing, products, parties, inventory, payments, and financial reports. For ChatGPT Custom GPT Actions. Prefer the MCP connector (…/mcp) in ChatGPT developer mode / apps.",
     "version": "1.0.0"
   },
   "servers": [
     {
-      "url": "https://operation-common-joseph-univ.trycloudflare.com"
+      "url": "https://YOUR_API_DOMAIN",
+      "description": "TruERP backend (public API URL)"
     }
   ],
   "components": {
@@ -17,13 +18,13 @@
         "description": "TruERP OAuth 2.0 Authorization Code flow",
         "flows": {
           "authorizationCode": {
-            "authorizationUrl": "https://operation-common-joseph-univ.trycloudflare.com/oauth/authorize",
-            "tokenUrl": "https://operation-common-joseph-univ.trycloudflare.com/oauth/token",
+            "authorizationUrl": "https://YOUR_API_DOMAIN/api/v1/oauth/authorize",
+            "tokenUrl": "https://YOUR_API_DOMAIN/api/v1/oauth/token",
             "scopes": {
-              "read": "Read access to business data",
-              "write": "Write and modify business records",
-              "admin": "Full ERP administrative access"
-            }
+              "read": "Read business data",
+              "write": "Create and change records"
+            },
+            "refreshUrl": "https://YOUR_API_DOMAIN/api/v1/oauth/token"
           }
         }
       }
@@ -408,18 +409,6 @@
         }
       }
     },
-    "/api/v1/inventory/low-stock": {
-      "get": {
-        "operationId": "getLowStockAlerts",
-        "summary": "Get low stock alerts",
-        "description": "List all products that have fallen below their minimum stock threshold.",
-        "responses": {
-          "200": {
-            "description": "Low stock products list"
-          }
-        }
-      }
-    },
     "/api/v1/payments": {
       "get": {
         "operationId": "listPayments",
@@ -482,22 +471,57 @@
         }
       }
     },
-    "/api/v1/reports/pl": {
+    "/api/v1/inventory/alerts/low-stock": {
+      "get": {
+        "operationId": "getLowStockAlerts",
+        "summary": "Get low stock alerts",
+        "description": "List all products that have fallen below their minimum stock threshold.",
+        "responses": {
+          "200": {
+            "description": "Low stock products list"
+          }
+        }
+      }
+    },
+    "/api/v1/dashboard/profit-loss-report": {
       "get": {
         "operationId": "getProfitAndLossReport",
         "summary": "Get Profit & Loss Report",
         "parameters": [
           {
-            "name": "from_date",
+            "name": "period",
             "in": "query",
+            "required": false,
+            "description": "daily, weekly, monthly (default) or yearly",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "description": "Anchor date inside the period (YYYY-MM-DD)",
             "schema": {
               "type": "string",
               "format": "date"
             }
           },
           {
-            "name": "to_date",
+            "name": "start_date",
             "in": "query",
+            "required": false,
+            "description": "Custom range start (overrides period)",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "description": "Custom range end",
             "schema": {
               "type": "string",
               "format": "date"

@@ -185,4 +185,14 @@ export function registerSupportPortalTools(server: McpServer, ctx: Ctx) {
       message: z.string(),
     },
   );
+
+  endpoint(
+    server,
+    ctx,
+    "admin_reply_support_request",
+    "Reply to a support ticket as the support team (super admin).",
+    "POST",
+    "/api/v1/admin/support-requests/:id/replies",
+    { id: zUuid, message: z.string() },
+  );
 }

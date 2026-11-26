@@ -1,20 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  endpoint,
-  downloadEndpoint,
-  zUuid,
-  zDate,
-  zPage,
-  zPerPage,
-  zSearch,
-  zFromTo,
-  zLineItem,
-  zPaymentMode,
-  zPaymentSplits,
-  zAdditionalChargeItems,
-  type Ctx,
-} from "./helpers.js";
+import { endpoint, downloadEndpoint, zUuid, zDate, zPage, zPerPage, zSearch, zFromTo, zLineItem, zPaymentMode, zPaymentSplits, zAdditionalChargeItems, fileUploadEndpoint, type Ctx } from "./helpers.js";
 
 export function registerSalesTools(server: McpServer, ctx: Ctx) {
   // ---------- Invoices ----------
@@ -328,4 +314,67 @@ export function registerSalesTools(server: McpServer, ctx: Ctx) {
     },
   );
   endpoint(server, ctx, "delete_delivery_challan", "Delete a delivery challan.", "DELETE", "/api/v1/delivery-challans/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Saved invoice templates ----------
+  const zSavedTemplate = {
+    name: z.string(),
+    description: z.string().optional(),
+    payload: z.string().describe("JSON string of the invoice fields to prefill (party, items, notes…)"),
+    is_default: z.boolean().optional(),
+  };
+  endpoint(server, ctx, "create_saved_invoice_template", "Save a reusable invoice template.", "POST", "/api/v1/invoice-templates", zSavedTemplate);
+  endpoint(server, ctx, "update_saved_invoice_template", "Update a saved invoice template.", "PUT", "/api/v1/invoice-templates/:id", { id: zUuid, ...zSavedTemplate });
+  endpoint(server, ctx, "delete_saved_invoice_template", "Delete a saved invoice template.", "DELETE", "/api/v1/invoice-templates/:id", { id: zUuid });
+
+  // ---------- Sharing & documents ----------
+  endpoint(
+    server,
+    ctx,
+    "send_invoice_whatsapp",
+    "Send an invoice to the customer on WhatsApp (uses the configured WhatsApp invoice template).",
+    "POST",
+    "/api/v1/invoices/:id/whatsapp",
+    { id: zUuid, phone: z.string().optional().describe("Override the party's phone (with country code)") },
+  );
+  endpoint(
+    server,
+    ctx,
+    "send_invoice_telegram",
+    "Send an invoice on Telegram (to the party's linked chat, or a given chat id).",
+    "POST",
+    "/api/v1/invoices/:id/telegram",
+    { id: zUuid, chat_id: z.string().optional() },
+  );
+  endpoint(
+    server,
+    ctx,
+    "check_invoice_stock",
+    "Check whether enough stock exists for invoice lines before billing.",
+    "POST",
+    "/api/v1/invoices/check-stock",
+    {
+      invoice_id: zUuid.optional().describe("When editing an invoice, its id (its own quantities are not counted twice)"),
+      items: z.array(z.object({ product_id: zUuid, quantity: z.number(), batch_no: z.string().optional() })),
+    },
+    { readOnly: true },
+  );
+  downloadEndpoint(server, ctx, "download_invoices_pdf_zip", "Download several invoices as PDFs in one ZIP.", "/api/v1/invoices/download-pdf", { ids: z.array(zUuid).min(1) }, "invoices.zip", "POST");
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "upload_invoice_attachment",
+    "Attach a file (PDF/image) to an invoice (file_base64 + file_name).",
+    "/api/v1/invoices/:id/attachments",
+    { id: zUuid },
+    { defaultFileName: "attachment.pdf" },
+  );
+  endpoint(server, ctx, "delete_invoice_attachment", "Remove an attachment from an invoice.", "DELETE", "/api/v1/invoices/:id/attachments/:attachmentId", { id: zUuid, attachmentId: zUuid });
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "import_invoices_csv",
+    "Import sales invoices from a CSV file (pass the CSV text as csv_data).",
+    "/api/v1/invoices/import/csv",
+    { default_status: z.string().optional().describe("Status for rows without one, e.g. paid"), default_unit: z.string().optional(), default_tax_rate: z.number().optional() },
+  );
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, zUuid, zDate, zPage, zPerPage, zSearch, type Ctx } from "./helpers.js";
+import { endpoint, zUuid, zDate, zPage, zPerPage, zSearch, fileUploadEndpoint, zFromToDate, type Ctx } from "./helpers.js";
 
 const zOutlet = zUuid.describe("Warehouse/outlet ID (use list_warehouses)");
 
@@ -345,4 +345,52 @@ export function registerInventoryTools(server: McpServer, ctx: Ctx) {
     },
   );
   endpoint(server, ctx, "delete_serial_number", "Delete a serial number record.", "DELETE", "/api/v1/serial-numbers/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Stock movements ----------
+  const zMovementFilter = {
+    ...zFromToDate,
+    category: z.string().optional(),
+    item_name: z.string().optional(),
+    item_code: z.string().optional(),
+    unit: z.string().optional(),
+    type: z.string().optional().describe("sale, purchase, return, adjustment, transfer…"),
+    search: zSearch,
+  };
+  endpoint(
+    server,
+    ctx,
+    "list_stock_movements",
+    "Item-wise stock movement register (in/out with source documents). Defaults to the current month.",
+    "GET",
+    "/api/v1/inventory/movements",
+    { ...zMovementFilter, sort: z.enum(["asc", "desc"]).optional(), page: zPage, per_page: zPerPage },
+  );
+  endpoint(server, ctx, "get_stock_movement_summary", "Totals of stock in/out by type for a period.", "GET", "/api/v1/inventory/movements/summary", zMovementFilter);
+
+  // ---------- Stock snapshots ----------
+  endpoint(server, ctx, "get_stock_snapshot_position", "Stock position (quantity and value) as of a date, from snapshots.", "GET", "/api/v1/inventory/snapshots/position", { date: zDate.optional() });
+  endpoint(server, ctx, "list_opening_stock_overrides", "List manual opening-stock overrides used by snapshot reports.", "GET", "/api/v1/inventory/snapshots/opening-overrides");
+  endpoint(
+    server,
+    ctx,
+    "upsert_opening_stock_override",
+    "Set the opening stock quantity/value for a date (overrides the computed snapshot).",
+    "POST",
+    "/api/v1/inventory/snapshots/opening-override",
+    { date: z.string().describe("YYYY-MM-DD"), quantity: z.number(), value: z.number(), notes: z.string().optional() },
+  );
+  endpoint(server, ctx, "delete_opening_stock_override", "Delete an opening-stock override (super admin).", "DELETE", "/api/v1/inventory/snapshots/opening-override/:id", { id: zUuid });
+
+  // ---------- Bulk stock updates (files) ----------
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "bulk_adjust_stock_csv",
+    "Adjust stock for many items from a CSV (runs as a background job; poll get_bulk_adjust_stock_job).",
+    "/api/v1/inventory/stocks/bulk-adjust",
+    { outlet_id: zUuid.optional().describe("Warehouse/outlet to adjust") },
+  );
+  endpoint(server, ctx, "get_bulk_adjust_stock_job", "Status of a bulk stock adjustment job.", "GET", "/api/v1/inventory/stocks/bulk-adjust/jobs/:id", { id: z.string() });
+  fileUploadEndpoint(server, ctx, "bulk_update_stock_csv", "Set stock quantities for many items from a CSV (pass the CSV text as csv_data).", "/api/v1/inventory/stocks/bulk-update/csv");
+  fileUploadEndpoint(server, ctx, "bulk_update_stock_excel", "Set stock quantities for many items from an Excel file (file_base64).", "/api/v1/inventory/stocks/bulk-update/excel", {}, { defaultFileName: "stock.xlsx" });
 }

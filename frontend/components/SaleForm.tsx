@@ -89,6 +89,7 @@ interface Party {
   category?: string
   loyalty_points?: number
   loyalty_cash?: number
+  loyalty_excluded?: boolean
 }
 
 interface Product {
@@ -185,6 +186,9 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
   const [notes, setNotes] = useState('')
   const [terms, setTerms] = useState('')
   const [invoiceDiscount, setInvoiceDiscount] = useState(0)
+  // Discount already saved on the document being edited. Kept allowed even
+  // when it exceeds the max-discount limit set after it was created.
+  const [storedInvoiceDiscount, setStoredInvoiceDiscount] = useState(0)
   const { settings: saleDiscount, isDiscountEnabled } = useDiscount()
   const [autoDiscountApplied, setAutoDiscountApplied] = useState(false)
   const [autoDiscountValue, setAutoDiscountValue] = useState('')
@@ -219,6 +223,8 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
   const [barcodeScannerEnabled, setBarcodeScannerEnabled] = useState(false)
   const [productSearch, setProductSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('')
+  // "<field>:<asc|desc>" understood by GET /products; '' = newest first.
+  const [modalSort, setModalSort] = useState('')
   const [debouncedProductSearch, setDebouncedProductSearch] = useState('')
   const [modalPage, setModalPage] = useState(1)
   const [modalTotal, setModalTotal] = useState(0)
@@ -327,7 +333,7 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
     if (!showProductModal) return
     fetchModalProducts(1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showProductModal, debouncedProductSearch, selectedCategory])
+  }, [showProductModal, debouncedProductSearch, selectedCategory, modalSort])
 
   useEffect(() => { if (showDraftsModal) fetchDrafts() }, [showDraftsModal])
 
@@ -419,6 +425,11 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
       })
       if (debouncedProductSearch.trim()) params.set('search', debouncedProductSearch.trim())
       if (selectedCategory) params.set('category', selectedCategory)
+      if (modalSort) {
+        const [sortField, sortOrder] = modalSort.split(':')
+        params.set('sort', sortField)
+        params.set('order', sortOrder)
+      }
       const res = await apiFetch(`/products?${params.toString()}`)
       if (!res.ok || seq !== modalFetchSeqRef.current) return
       const data = await res.json()
@@ -1077,6 +1088,13 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
     setSelectedLineIndices(new Set())
   }
 
+  // A line with zero/negative quantity must never be saved: the backend would
+  // persist it as 1 (column default), so the PDF and stock would disagree with
+  // the 0 total. Shown live under each quantity field and enforced on save.
+  const zeroQtyLineIndexes = items
+    .map((item, index) => (parseItemNumber(item.quantity) > 0 ? -1 : index))
+    .filter((index) => index >= 0)
+  const zeroQtyMessage = 'Quantity must be greater than 0'
   const subTotal = items.reduce((sum, item) => sum + (item.quantity * item.unit_price), 0)
   const discountTotal = isDiscountEnabled
     ? items.reduce((sum, item) => sum + (item.quantity * item.unit_price * (item.discount / 100)), 0)
@@ -1090,11 +1108,27 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
   const discountModeAuto = isDiscountEnabled && saleDiscount?.mode === 'auto'
   const saleDiscountBase = subTotal - discountTotal + taxTotal + additionalCharges
   const autoDiscountCap = computeAutoDiscount(saleDiscount, saleDiscountBase)
-  const effectiveInvoiceDiscount = !isDiscountEnabled
+  const effectiveInvoiceDiscountRaw = !isDiscountEnabled
     ? 0
     : discountModeAuto
       ? (autoDiscountApplied ? Math.min(parseMoney(autoDiscountValue || '0'), autoDiscountCap) : 0)
       : invoiceDiscount
+  const maxInvoiceDiscount =
+    (saleDiscount?.max_discount_amount ?? 0) > 0
+      ? Math.max(saleDiscount.max_discount_amount, storedInvoiceDiscount)
+      : 0
+  const effectiveInvoiceDiscount = effectiveInvoiceDiscountRaw
+  // Discount the user typed (before any clamping), checked against the
+  // super-admin max-discount limit so we can show a validation error.
+  const enteredInvoiceDiscount = !isDiscountEnabled
+    ? 0
+    : discountModeAuto
+      ? (autoDiscountApplied ? parseMoney(autoDiscountValue || '0') : 0)
+      : invoiceDiscount
+  const discountLimitError =
+    maxInvoiceDiscount > 0 && enteredInvoiceDiscount > maxInvoiceDiscount + 0.005
+      ? `Discount cannot exceed the maximum allowed amount of ${formatCurrency(maxInvoiceDiscount)}`
+      : ''
 
   const applyAutoDiscount = () => {
     setAutoDiscountApplied(true)
@@ -1102,20 +1136,30 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
   }
   const changeAutoDiscountValue = (raw: string) => {
     const next = limitDecimalInput(raw)
-    setAutoDiscountValue(parseMoney(next || '0') > autoDiscountCap ? String(autoDiscountCap) : next)
+    setAutoDiscountValue(clampAutoDiscountValue(next))
+  }
+  // Clamp to the auto rule's grant, except when the value is over the
+  // max-discount limit — that is left as typed so validation can flag it.
+  function clampAutoDiscountValue(next: string) {
+    const value = parseMoney(next || '0')
+    if (maxInvoiceDiscount > 0 && value > maxInvoiceDiscount) return next
+    return value > autoDiscountCap ? String(autoDiscountCap) : next
   }
 
   const preLoyaltyTotal = saleDiscountBase - effectiveInvoiceDiscount
   const loyaltyIsCash = isCashLoyalty(loyaltySettings)
+  // Excluded customers neither earn nor redeem: treat loyalty as off for them.
+  const partyLoyaltyExcluded = !!selectedParty?.loyalty_excluded
+  const partyLoyaltySettings = partyLoyaltyExcluded ? null : loyaltySettings
   const loyaltyBalance = loyaltyAvailable(loyaltySettings, selectedParty)
   const { discount: loyaltyDiscount } = computeLoyaltyDiscount(
-    loyaltySettings,
+    partyLoyaltySettings,
     loyaltyBalance,
     preLoyaltyTotal,
     loyaltyPointsToRedeem
   )
   const pointsToEarn = estimateLoyaltyEarnedOnSale(
-    loyaltySettings,
+    partyLoyaltySettings,
     Math.max(0, preLoyaltyTotal - loyaltyDiscount),
     items.map((item) => ({
       has_product: !!item.product_id,
@@ -1233,7 +1277,7 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
 
   const applyLoyaltyRedemptionChange = (nextPoints: number) => {
     const { discount: nextDiscount } = computeLoyaltyDiscount(
-      loyaltySettings,
+      partyLoyaltySettings,
       loyaltyBalance,
       preLoyaltyTotal,
       nextPoints
@@ -1316,6 +1360,7 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
         setTerms(invoice.terms || '')
         const storedDiscount = invoice.invoice_discount ?? invoice.quotation_discount ?? 0
         setInvoiceDiscount(storedDiscount)
+        setStoredInvoiceDiscount(storedDiscount)
         setAutoDiscountApplied(storedDiscount > 0)
         setAutoDiscountValue(storedDiscount > 0 ? String(storedDiscount) : '')
         setChargeItems(hydrateAdditionalCharges(invoice.additional_charge_items, invoice.additional_charges || 0))
@@ -1403,6 +1448,16 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
     if (items.some(i => !i.description)) {
       setError('items', 'Please fill all item details')
       showErrorToast('Please fill all item details')
+      return
+    }
+    if (zeroQtyLineIndexes.length > 0) {
+      const lineNos = zeroQtyLineIndexes.map((i) => i + 1).join(', ')
+      showErrorToast(`${zeroQtyMessage} (line ${lineNos})`)
+      setFocusTarget({ lineIndex: zeroQtyLineIndexes[0], field: 'quantity' })
+      return
+    }
+    if (discountLimitError) {
+      showErrorToast(discountLimitError)
       return
     }
     setSaving(true)
@@ -1503,6 +1558,16 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
       showErrorToast('Please fill all item details')
       return
     }
+    if (zeroQtyLineIndexes.length > 0) {
+      const lineNos = zeroQtyLineIndexes.map((i) => i + 1).join(', ')
+      showErrorToast(`${zeroQtyMessage} (line ${lineNos})`)
+      setFocusTarget({ lineIndex: zeroQtyLineIndexes[0], field: 'quantity' })
+      return
+    }
+    if (discountLimitError) {
+      showErrorToast(discountLimitError)
+      return
+    }
     setSaving(true)
     try {
       const shortages = await checkStockShortages()
@@ -1563,7 +1628,7 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
           invoice_discount: isDiscountEnabled ? parseMoney(effectiveInvoiceDiscount) : 0,
           additional_charges: parseMoney(additionalCharges),
           additional_charge_items: sanitizeAdditionalChargeItems(chargeItems),
-          ...(!editId ? loyaltyRedeemPayload(loyaltySettings, loyaltyPointsToRedeem) : {}),
+          ...(!editId && partyLoyaltySettings ? loyaltyRedeemPayload(partyLoyaltySettings, loyaltyPointsToRedeem) : {}),
           items: items.map(item => ({
             product_id: item.product_id || undefined,
             description: item.description,
@@ -1999,7 +2064,8 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                                     setFocusTarget({ lineIndex: index, field: 'unit_price' })
                                   }
                                 }}
-                                className="h-8 w-full min-w-0 text-right"
+                                className={cn('h-8 w-full min-w-0 text-right', zeroQtyLineIndexes.includes(index) && 'border-red-500 focus-visible:ring-red-500')}
+                                aria-invalid={zeroQtyLineIndexes.includes(index)}
                                 required
                               />
                               {isWeightBasedUnit(item.unit) && scaleSettings.enabled && (
@@ -2015,6 +2081,9 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                                 </Button>
                               )}
                             </div>
+                            {zeroQtyLineIndexes.includes(index) && (
+                              <p className="mt-1 text-right text-xs text-red-600">{zeroQtyMessage}</p>
+                            )}
                           </td>
                           <td className="px-1 py-2">
                             <Input
@@ -2145,7 +2214,8 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                                 value={item.quantity}
                                 onChange={(e) => updateItem(index, 'quantity', e.target.value)}
                                 onFocus={() => setActiveWeightLineIndex(index)}
-                                className="h-8 w-full text-right"
+                                className={cn('h-8 w-full text-right', zeroQtyLineIndexes.includes(index) && 'border-red-500 focus-visible:ring-red-500')}
+                                aria-invalid={zeroQtyLineIndexes.includes(index)}
                               />
                               {isWeightBasedUnit(item.unit) && scaleSettings.enabled && (
                                 <Button
@@ -2160,6 +2230,9 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                                 </Button>
                               )}
                             </div>
+                            {zeroQtyLineIndexes.includes(index) && (
+                              <p className="text-xs text-red-600">{zeroQtyMessage}</p>
+                            )}
                           </div>
                           <div className="space-y-1">
                             <Label className="text-xs text-gray-500">Unit Price</Label>
@@ -2334,9 +2407,10 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                               inputMode="decimal"
                               value={autoDiscountValue}
                               onChange={(e) => changeAutoDiscountValue(e.target.value)}
-                              onBlur={() => setAutoDiscountValue(String(Math.min(parseMoney(autoDiscountValue || '0'), autoDiscountCap)))}
+                              onBlur={() => setAutoDiscountValue(clampAutoDiscountValue(autoDiscountValue))}
                               aria-label="Applied discount amount"
-                              className="h-9"
+                              aria-invalid={!!discountLimitError}
+                              className={`h-9 ${discountLimitError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
                             />
                             <Button
                               type="button"
@@ -2367,7 +2441,27 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                       </p>
                     </div>
                   ) : (
-                    <Input type="number" min="0" step="0.01" value={invoiceDiscount} onChange={(e) => setInvoiceDiscount(Number(e.target.value))} />
+                    <>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={invoiceDiscount}
+                        aria-invalid={!!discountLimitError}
+                        className={discountLimitError ? 'border-red-500 focus-visible:ring-red-500' : ''}
+                        onChange={(e) => setInvoiceDiscount(Math.max(0, Number(e.target.value) || 0))}
+                      />
+                      {maxInvoiceDiscount > 0 && !discountLimitError && (
+                        <p className="text-xs text-muted-foreground">
+                          Max discount {formatCurrency(maxInvoiceDiscount)}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {discountLimitError && (
+                    <p className="text-xs font-medium text-red-600" role="alert">
+                      {discountLimitError}
+                    </p>
                   )}
                 </div>
                 )}
@@ -2403,7 +2497,13 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                     <span className="font-medium">{formatCurrency(charge.amount)}</span>
                   </div>
                 ))}
-                {!editId && !isEstimateOnly && loyaltySettings?.is_enabled && selectedParty && (
+                {!editId && !isEstimateOnly && loyaltySettings?.is_enabled && selectedParty && partyLoyaltyExcluded && (
+                  <div className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs text-gray-500">
+                    <Gift className="h-3.5 w-3.5" />
+                    Excluded from the loyalty program — no earning or redemption on this bill.
+                  </div>
+                )}
+                {!editId && !isEstimateOnly && loyaltySettings?.is_enabled && selectedParty && !partyLoyaltyExcluded && (
                   <div className="rounded-lg border border-amber-100 bg-amber-50/50 p-3 space-y-2">
                     <div className="flex items-center gap-2 text-sm font-medium text-amber-900">
                       <Gift className="h-4 w-4" />
@@ -2645,6 +2745,24 @@ export default function SaleForm({ mode = 'invoice' }: { mode?: SaleFormMode }) 
                   >
                     <option value="">All Categories</option>
                     {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                  </select>
+                  <select
+                    value={modalSort}
+                    onChange={(e) => setModalSort(e.target.value)}
+                    aria-label="Sort products"
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="">Sort: Newest first</option>
+                    <option value="name:asc">Name (A–Z)</option>
+                    <option value="name:desc">Name (Z–A)</option>
+                    <option value="plu:asc">PLU (low–high)</option>
+                    <option value="plu:desc">PLU (high–low)</option>
+                    <option value="stock:desc">Stock (high–low)</option>
+                    <option value="stock:asc">Stock (low–high)</option>
+                    <option value="sale_price:asc">Sale price (low–high)</option>
+                    <option value="sale_price:desc">Sale price (high–low)</option>
+                    <option value="purchase_price:asc">Purchase price (low–high)</option>
+                    <option value="purchase_price:desc">Purchase price (high–low)</option>
                   </select>
                 </div>
               </CardHeader>

@@ -27,29 +27,6 @@ func SetupRoutes(r *gin.Engine) {
 		auth.POST("/app-version", middleware.AuthRequired(), controllers.ReportAppVersion)
 	}
 
-	// OAuth 2.0 authorization server (discovery, consent, tokens)
-	r.GET("/.well-known/oauth-authorization-server", controllers.OAuthDiscovery)
-	r.GET("/.well-known/openid-configuration", controllers.OAuthDiscovery)
-
-	oauth := r.Group("/api/v1/oauth")
-	{
-		oauth.GET("/.well-known/oauth-authorization-server", controllers.OAuthDiscovery)
-		oauth.GET("/authorize", controllers.OAuthAuthorize)
-		// Credential-checking endpoints are rate limited per IP.
-		oauth.POST("/authorize", middleware.RateLimitByIP(20, time.Minute), controllers.OAuthAuthorize)
-		oauth.POST("/token", middleware.RateLimitByIP(60, time.Minute), controllers.OAuthToken)
-		oauth.POST("/revoke", middleware.RateLimitByIP(60, time.Minute), controllers.OAuthRevoke)
-		oauth.GET("/userinfo", middleware.AuthRequired(), controllers.OAuthUserInfo)
-
-		// Legacy client-management paths (super admin); the admin UI uses
-		// /api/v1/admin/integrations/oauth-clients.
-		oauth.GET("/clients", middleware.AuthRequired(), middleware.SuperAdminRequired(), controllers.ListOAuthClients)
-		oauth.POST("/clients", middleware.AuthRequired(), middleware.SuperAdminRequired(), controllers.CreateOAuthClient)
-		oauth.DELETE("/clients/:id", middleware.AuthRequired(), middleware.SuperAdminRequired(), controllers.DeleteOAuthClient)
-	}
-
-	setupPublicAPIRoutes(r)
-
 	// Store management (super admin)
 	stores := r.Group("/api/v1/stores")
 	stores.Use(middleware.AuthRequired(), middleware.SuperAdminRequired())
@@ -82,6 +59,7 @@ func SetupRoutes(r *gin.Engine) {
 		invoices.GET("", controllers.GetInvoices)
 		invoices.POST("", controllers.CreateInvoice)
 		invoices.POST("/:id/whatsapp", controllers.SendInvoiceWhatsApp)
+		invoices.POST("/:id/telegram", controllers.SendInvoiceTelegram)
 		invoices.POST("/check-stock", controllers.CheckInvoiceStock)
 		invoices.POST("/download-pdf", controllers.DownloadInvoicesPDFZip)
 		invoices.POST("/import/csv", controllers.ImportInvoicesCSV)
@@ -589,11 +567,15 @@ func SetupRoutes(r *gin.Engine) {
 		loyalty.GET("/customers", controllers.GetLoyaltyCustomers)
 		loyalty.GET("/parties/:party_id", controllers.GetPartyLoyaltyBalance)
 		loyalty.POST("/parties/:party_id/adjust", controllers.AdjustPartyLoyalty)
+		loyalty.GET("/excluded", controllers.GetLoyaltyExcludedParties)
+		loyalty.PUT("/parties/:party_id/exclusion", controllers.SetPartyLoyaltyExclusion)
 		loyalty.POST("/calculate-redemption", controllers.CalculateLoyaltyRedemption)
 		loyalty.GET("/card-design", controllers.GetLoyaltyCardDesign)
 		loyalty.PUT("/card-design", controllers.UpdateLoyaltyCardDesign)
 		loyalty.GET("/cards", controllers.ListLoyaltyCards)
 		loyalty.GET("/cards/lookup", controllers.LookupLoyaltyCard)
+		loyalty.GET("/cards/next-available", controllers.NextAvailableLoyaltyCard)
+		loyalty.POST("/cards/assign-next", controllers.AssignNextLoyaltyCard)
 		loyalty.POST("/cards/generate", controllers.GenerateLoyaltyCards)
 		loyalty.POST("/cards/:id/assign", controllers.AssignLoyaltyCard)
 		loyalty.DELETE("/cards/:id", controllers.DeleteLoyaltyCard)
@@ -610,6 +592,23 @@ func SetupRoutes(r *gin.Engine) {
 		parties.GET("/:id/ledger", controllers.GetPartyLedger)
 		parties.GET("/:id/ledger/excel", controllers.ExportPartyLedgerExcel)
 		parties.GET("/:id/ledger/pdf", controllers.GetPartyLedgerPDF)
+		// Telegram link for the party (t.me/<bot>?start=<code>) and unlink
+		parties.GET("/:id/telegram", controllers.GetPartyTelegramLink)
+		parties.DELETE("/:id/telegram", controllers.UnlinkPartyTelegram)
+		// Balance statement sent to the party (WhatsApp or Telegram)
+		parties.GET("/statement/logs", controllers.GetPartyStatementLogs)
+		parties.POST("/statement/send-bulk", controllers.SendPartyStatementsBulk)
+		parties.GET("/statement/schedules", controllers.ListPartyStatementSchedules)
+		parties.POST("/statement/schedules", controllers.CreatePartyStatementSchedule)
+		parties.PUT("/statement/schedules/:sid", controllers.UpdatePartyStatementSchedule)
+		parties.PUT("/statement/schedules/:sid/enabled", controllers.SetPartyStatementScheduleEnabled)
+		parties.POST("/statement/schedules/:sid/run", controllers.RunPartyStatementScheduleNow)
+		parties.DELETE("/statement/schedules/:sid", controllers.DeletePartyStatementSchedule)
+		parties.GET("/statement/exclusions", controllers.ListPartyStatementExclusions)
+		parties.POST("/statement/exclusions", controllers.AddPartyStatementExclusions)
+		parties.DELETE("/statement/exclusions/:pid", controllers.RemovePartyStatementExclusion)
+		parties.GET("/:id/statement/pdf", controllers.GetPartyStatementPDF)
+		parties.POST("/:id/statement/send", controllers.SendPartyStatement)
 		parties.GET("/:id", controllers.GetParty)
 		parties.PUT("/:id", controllers.UpdateParty)
 		parties.DELETE("/:id", controllers.DeleteParty)
@@ -836,6 +835,17 @@ func SetupRoutes(r *gin.Engine) {
 		settings.POST("/whatsapp-invoice/test", controllers.TestWhatsAppInvoice)
 		settings.GET("/whatsapp-invoice/logs", controllers.GetWhatsAppInvoiceLogs)
 
+		// Telegram bot (invoices, statements, owner alerts, reports), per store
+		settings.GET("/telegram", controllers.GetTelegramSettings)
+		settings.PUT("/telegram", controllers.UpdateTelegramSettings)
+		settings.POST("/telegram/test", controllers.TestTelegram)
+		settings.GET("/telegram/logs", controllers.GetTelegramLogs)
+
+		// Party balance statement messages (template + default period), per store
+		settings.GET("/party-statement", controllers.GetPartyStatementSettings)
+		settings.PUT("/party-statement", controllers.UpdatePartyStatementSettings)
+		settings.POST("/party-statement/test", controllers.TestPartyStatement)
+
 		// Reminders
 		settings.GET("/reminders", controllers.GetReminders)
 		settings.POST("/reminders", controllers.CreateReminder)
@@ -989,6 +999,16 @@ func SetupRoutes(r *gin.Engine) {
 		developerSettings.POST("/test-email", controllers.TestEmailConnection)
 		developerSettings.POST("/test-whatsapp", controllers.TestWhatsAppConnection)
 		developerSettings.POST("/test-sms", controllers.TestSMSConnection)
+
+		// Integrations (per active store): status overview plus the
+		// credentials that used to be editable outside Developer Settings.
+		developerSettings.GET("/integrations", controllers.GetIntegrationsOverview)
+		developerSettings.GET("/integrations/ai", controllers.GetAIIntegration)
+		developerSettings.PUT("/integrations/ai", controllers.UpdateAIIntegration)
+		developerSettings.POST("/integrations/ai/test", controllers.TestAIIntegration)
+		developerSettings.POST("/integrations/ai/models", controllers.ListAIModels)
+		developerSettings.GET("/integrations/whatsapp-gateway", controllers.GetWhatsAppGatewayIntegration)
+		developerSettings.PUT("/integrations/whatsapp-gateway", controllers.UpdateWhatsAppGatewayIntegration)
 
 		// Nightly database maintenance (dead-tuple / bloat cleanup, IST schedule)
 		developerSettings.GET("/db-maintenance", controllers.GetDBMaintenanceSettingsHandler)
@@ -1171,6 +1191,8 @@ func SetupRoutes(r *gin.Engine) {
 
 	// Signed, expiring public invoice PDF link (WhatsApp document attachment)
 	r.GET("/api/v1/public/invoice-pdf/:token", controllers.PublicInvoicePDF)
+	// Signed, expiring public party statement PDF link (WhatsApp document attachment)
+	r.GET("/api/v1/public/party-statement-pdf/:token", middleware.RateLimitByIP(60, time.Minute), controllers.PublicPartyStatementPDF)
 
 	// Customer portal — public & customer session
 	portalPublic := r.Group("/api/v1/portal")

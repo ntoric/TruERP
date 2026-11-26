@@ -103,6 +103,8 @@ func (a *App) startAPI(ctx context.Context) error {
 
 	utils.InitDatabase()
 	controllers.EnsureDefaultSuperAdmin()
+	// Links customers/owners who press Start on the store's Telegram bot.
+	controllers.StartTelegramLinkPoller()
 	_ = services.GetDefaultStorageService()
 
 	gin.SetMode(gin.ReleaseMode)

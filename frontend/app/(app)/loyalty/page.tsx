@@ -41,6 +41,8 @@ import {
   resolveCardLayout,
 } from '@/lib/loyaltyCards'
 import CardLayoutEditor, { CardSide } from '@/components/loyalty/CardLayoutEditor'
+import LoyaltyCategoriesEditor from '@/components/loyalty/LoyaltyCategoriesEditor'
+import ExcludedCustomersCard from '@/components/loyalty/ExcludedCustomersCard'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { LoyaltySettings as SharedLoyaltySettings } from '@/lib/loyalty-types'
 
@@ -63,6 +65,21 @@ function txnDisplay(tx: LoyaltyTransaction): { positive: boolean; delta: string;
 
 type LoyaltySettings = Required<SharedLoyaltySettings>
 
+/** Coerce a settings payload from the API into the page's settings shape. */
+function normalizeLoyaltySettings(prev: LoyaltySettings, data: Partial<LoyaltySettings>): LoyaltySettings {
+  const basis = data.earn_basis === 'margin' || data.earn_basis === 'category' ? data.earn_basis : 'bill'
+  return {
+    ...prev,
+    ...data,
+    reward_type: data.reward_type === 'cash' ? 'cash' : 'points',
+    earn_basis: basis,
+    category_scope: data.category_scope === 'invoice' ? 'invoice' : 'item',
+    categories: Array.isArray(data.categories)
+      ? data.categories.map((c) => ({ ...c, conditions: Array.isArray(c.conditions) ? c.conditions : [] }))
+      : prev.categories,
+  }
+}
+
 interface LoyaltyStats {
   total_members: number
   total_points_outstanding: number
@@ -79,6 +96,7 @@ interface LoyaltyCustomer {
   phone: string
   loyalty_points: number
   loyalty_cash?: number
+  loyalty_excluded?: boolean
 }
 
 interface LoyaltyTransaction {
@@ -202,9 +220,12 @@ export default function LoyaltyPage() {
     min_redeem_amount: 0,
     earn_basis: 'bill',
     min_margin_percent: 0,
+    category_scope: 'item',
+    categories: [],
   })
   const isCash = settings.reward_type === 'cash'
   const isMargin = settings.earn_basis === 'margin'
+  const isCategory = settings.earn_basis === 'category'
   const earnBaseLabel = isMargin ? 'profit' : 'bill'
 
   const customerBalanceLabel = (c: LoyaltyCustomer | null | undefined) =>
@@ -234,6 +255,7 @@ export default function LoyaltyPage() {
   const [cardDesignSaving, setCardDesignSaving] = useState(false)
   const [cardCount, setCardCount] = useState('50')
   const [generating, setGenerating] = useState(false)
+  const [generateOpen, setGenerateOpen] = useState(false)
   const [genProgress, setGenProgress] = useState('')
   const [generatedCards, setGeneratedCards] = useState<GeneratedLoyaltyCard[]>([])
   const [cardBatches, setCardBatches] = useState<CardBatch[]>([])
@@ -264,7 +286,7 @@ export default function LoyaltyPage() {
       ])
       if (settingsRes.ok) {
         const data = await settingsRes.json()
-        setSettings((prev) => ({ ...prev, ...data, reward_type: data.reward_type === 'cash' ? 'cash' : 'points', earn_basis: data.earn_basis === 'margin' ? 'margin' : 'bill' }))
+        setSettings((prev) => normalizeLoyaltySettings(prev, data))
       }
       if (statsRes.ok) setStats(await statsRes.json())
       if (customersRes.ok) setCustomers(await customersRes.json())
@@ -306,7 +328,7 @@ export default function LoyaltyPage() {
       if (res.ok) {
         notifySuccess('Loyalty settings saved')
         const data = await res.json()
-        setSettings((prev) => ({ ...prev, ...data, reward_type: data.reward_type === 'cash' ? 'cash' : 'points', earn_basis: data.earn_basis === 'margin' ? 'margin' : 'bill' }))
+        setSettings((prev) => normalizeLoyaltySettings(prev, data))
       } else {
         const data = await res.json().catch(() => ({}))
         notifyError(typeof data.error === 'string' ? data.error : 'Failed to save settings')
@@ -323,6 +345,38 @@ export default function LoyaltyPage() {
     setAdjustPoints('')
     setAdjustNotes('')
     setAdjustOpen(true)
+  }
+
+  /** Exclude a customer from (or include them back in) the program. Returns true on success. */
+  const setCustomerExcluded = async (customer: LoyaltyCustomer, excluded: boolean, reason?: string) => {
+    try {
+      const res = await apiFetch(`/loyalty/parties/${customer.id}/exclusion`, {
+        method: 'PUT',
+        body: JSON.stringify({ excluded, reason }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        notifyError(typeof data.error === 'string' ? data.error : 'Failed to update customer')
+        return false
+      }
+      setCustomers((prev) => prev.map((c) => (c.id === customer.id ? { ...c, loyalty_excluded: excluded } : c)))
+      notifySuccess(excluded ? `${customer.name} excluded from loyalty` : `${customer.name} included in loyalty again`)
+      return true
+    } catch {
+      notifyError('Failed to update customer')
+      return false
+    }
+  }
+
+  const toggleCustomerExcluded = async (customer: LoyaltyCustomer) => {
+    if (!customer.loyalty_excluded) {
+      const ok = await confirm({
+        title: `Exclude ${customer.name} from loyalty?`,
+        description: `They won't earn or redeem ${isCash ? 'cashback' : 'points'} on any bill. Their current balance (${customerBalanceLabel(customer)}) is kept.`,
+      })
+      if (!ok) return
+    }
+    await setCustomerExcluded(customer, !customer.loyalty_excluded)
   }
 
   const openHistory = async (customer: LoyaltyCustomer) => {
@@ -434,11 +488,11 @@ export default function LoyaltyPage() {
     }
   }
 
-  const generateAndDownload = async () => {
+  const generateAndDownload = async (): Promise<boolean> => {
     const count = parseInt(cardCount, 10)
     if (!count || count < 1 || count > 250) {
       notifyError('Enter a number of cards between 1 and 250')
-      return
+      return false
     }
     setGenerating(true)
     setGenProgress('Reserving card numbers…')
@@ -450,7 +504,7 @@ export default function LoyaltyPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         notifyError(typeof data.error === 'string' ? data.error : 'Failed to generate cards')
-        return
+        return false
       }
       const cards: GeneratedLoyaltyCard[] = data.cards || []
       const design: LoyaltyCardDesign = {
@@ -463,7 +517,7 @@ export default function LoyaltyPage() {
       const store: LoyaltyCardStore | null = data.store || cardStore
       if (!business) {
         notifyError('Business details unavailable')
-        return
+        return false
       }
 
       const zipBlob = await generateLoyaltyCardsZip({
@@ -496,8 +550,10 @@ export default function LoyaltyPage() {
           layout: data.layout || {},
         })
       }
+      return true
     } catch {
       notifyError('Failed to generate card artwork')
+      return false
     } finally {
       setGenerating(false)
       setGenProgress('')
@@ -716,7 +772,9 @@ export default function LoyaltyPage() {
                   <Label>Earn on</Label>
                   <Select
                     value={settings.earn_basis}
-                    onValueChange={(v) => setSettings({ ...settings, earn_basis: v === 'margin' ? 'margin' : 'bill' })}
+                    onValueChange={(v) =>
+                      setSettings({ ...settings, earn_basis: v === 'margin' || v === 'category' ? v : 'bill' })
+                    }
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -724,10 +782,13 @@ export default function LoyaltyPage() {
                     <SelectContent>
                       <SelectItem value="bill">Bill amount</SelectItem>
                       <SelectItem value="margin">Profit margin on items sold</SelectItem>
+                      <SelectItem value="category">Categories — rules on profit margin / amount</SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-gray-500">
-                    {isMargin
+                    {isCategory
+                      ? `Each category below sets its own ${isCash ? 'cashback' : 'points'} reward and the profit margin % / profit amount criteria a sale must meet.`
+                      : isMargin
                       ? `The ${isCash ? 'cashback %' : 'earn rate'} applies to the profit (selling price − purchase price) of qualifying items, not the bill total. Items without a purchase price are skipped.`
                       : `The ${isCash ? 'cashback %' : 'earn rate'} applies to the bill total.`}
                   </p>
@@ -754,24 +815,35 @@ export default function LoyaltyPage() {
                     </>
                   )}
                 </div>
+                {isCategory && (
+                  <LoyaltyCategoriesEditor
+                    categories={settings.categories}
+                    scope={settings.category_scope}
+                    isCash={isCash}
+                    onChange={(categories) => setSettings((prev) => ({ ...prev, categories }))}
+                    onScopeChange={(category_scope) => setSettings((prev) => ({ ...prev, category_scope }))}
+                  />
+                )}
                 {isCash ? (
                   <>
-                    <div className="space-y-2">
-                      <Label>Cashback (% of {earnBaseLabel})</Label>
-                      <Input
-                        type="number"
-                        min={0.01}
-                        max={100}
-                        step={0.01}
-                        value={settings.cashback_percent}
-                        onChange={(e) =>
-                          setSettings({ ...settings, cashback_percent: parseFloat(e.target.value) || 0 })
-                        }
-                      />
-                      <p className="text-xs text-gray-500">
-                        Example: ₹1,000 {earnBaseLabel} → {formatCurrency((1000 * (settings.cashback_percent || 0)) / 100)} cashback.
-                      </p>
-                    </div>
+                    {!isCategory && (
+                      <div className="space-y-2">
+                        <Label>Cashback (% of {earnBaseLabel})</Label>
+                        <Input
+                          type="number"
+                          min={0.01}
+                          max={100}
+                          step={0.01}
+                          value={settings.cashback_percent}
+                          onChange={(e) =>
+                            setSettings({ ...settings, cashback_percent: parseFloat(e.target.value) || 0 })
+                          }
+                        />
+                        <p className="text-xs text-gray-500">
+                          Example: ₹1,000 {earnBaseLabel} → {formatCurrency((1000 * (settings.cashback_percent || 0)) / 100)} cashback.
+                        </p>
+                      </div>
+                    )}
                     <div className="space-y-2">
                       <Label>Minimum cashback to redeem (₹)</Label>
                       <Input
@@ -787,37 +859,41 @@ export default function LoyaltyPage() {
                   </>
                 ) : (
                   <>
-                    <div className="space-y-2">
-                      <Label>Earn rate — {isMargin ? 'profit' : 'spend'} amount (₹)</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={settings.spend_amount}
-                        onChange={(e) =>
-                          setSettings({ ...settings, spend_amount: parseFloat(e.target.value) || 0 })
-                        }
-                      />
-                      <p className="text-xs text-gray-500">{isMargin
-                          ? 'Every this much profit on qualifying items earns the points below.'
-                          : 'Customer spends this amount to earn points below.'}</p>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Points earned per spend amount</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={settings.points_per_spend}
-                        onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            points_per_spend: parseInt(e.target.value, 10) || 0,
-                          })
-                        }
-                      />
-                      <p className="text-xs text-gray-500">
-                        Example: ₹{settings.spend_amount} {isMargin ? 'profit' : 'spent'} → {settings.points_per_spend} point(s).
-                      </p>
-                    </div>
+                    {!isCategory && (
+                      <>
+                        <div className="space-y-2">
+                          <Label>Earn rate — {isMargin ? 'profit' : 'spend'} amount (₹)</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={settings.spend_amount}
+                            onChange={(e) =>
+                              setSettings({ ...settings, spend_amount: parseFloat(e.target.value) || 0 })
+                            }
+                          />
+                          <p className="text-xs text-gray-500">{isMargin
+                              ? 'Every this much profit on qualifying items earns the points below.'
+                              : 'Customer spends this amount to earn points below.'}</p>
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Points earned per spend amount</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={settings.points_per_spend}
+                            onChange={(e) =>
+                              setSettings({
+                                ...settings,
+                                points_per_spend: parseInt(e.target.value, 10) || 0,
+                              })
+                            }
+                          />
+                          <p className="text-xs text-gray-500">
+                            Example: ₹{settings.spend_amount} {isMargin ? 'profit' : 'spent'} → {settings.points_per_spend} point(s).
+                          </p>
+                        </div>
+                      </>
+                    )}
                     <div className="space-y-2">
                       <Label>Redemption value (₹ per point)</Label>
                       <Input
@@ -873,6 +949,11 @@ export default function LoyaltyPage() {
                 </div>
               </CardContent>
             </Card>
+            <ExcludedCustomersCard
+              customers={customers}
+              balanceLabel={customerBalanceLabel}
+              onSetExcluded={setCustomerExcluded}
+            />
           </TabsContent>
 
           <TabsContent value="customers" className="mt-4">
@@ -910,7 +991,14 @@ export default function LoyaltyPage() {
                       <tbody>
                         {paginatedItems.map((c) => (
                           <tr key={c.id} className="border-b last:border-0">
-                            <td className="py-3 font-medium">{c.name}</td>
+                            <td className="py-3 font-medium">
+                              {c.name}
+                              {c.loyalty_excluded && (
+                                <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                  Excluded
+                                </span>
+                              )}
+                            </td>
                             <td className="py-3 text-gray-600">{c.phone || '—'}</td>
                             {!isCash && (
                               <td className="py-3 text-right font-semibold text-amber-600">
@@ -932,8 +1020,11 @@ export default function LoyaltyPage() {
                                 <History className="mr-1.5 h-3.5 w-3.5" />
                                 History
                               </Button>
-                              <Button variant="outline" size="sm" onClick={() => openAdjust(c)}>
+                              <Button variant="outline" size="sm" className="mr-1" onClick={() => openAdjust(c)}>
                                 Adjust
+                              </Button>
+                              <Button variant="ghost" size="sm" onClick={() => toggleCustomerExcluded(c)}>
+                                {c.loyalty_excluded ? 'Include' : 'Exclude'}
                               </Button>
                             </td>
                           </tr>
@@ -1422,14 +1513,20 @@ export default function LoyaltyPage() {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Generated cards</CardTitle>
-                <div className="relative w-56">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                  <Input
-                    className="pl-9"
-                    placeholder="Search card number..."
-                    value={cardSearch}
-                    onChange={(e) => setCardSearch(e.target.value)}
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="relative w-56">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <Input
+                      className="pl-9"
+                      placeholder="Search card number..."
+                      value={cardSearch}
+                      onChange={(e) => setCardSearch(e.target.value)}
+                    />
+                  </div>
+                  <Button onClick={() => setGenerateOpen(true)} disabled={generating}>
+                    <Plus className="mr-2 h-4 w-4" />
+                    Generate cards
+                  </Button>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -1456,6 +1553,12 @@ export default function LoyaltyPage() {
                     icon={CreditCard}
                     title="No cards generated yet"
                     hint="Generate a batch of loyalty cards to see them listed here."
+                    action={
+                      <Button onClick={() => setGenerateOpen(true)} disabled={generating}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Generate cards
+                      </Button>
+                    }
                   />
                 ) : (
                   <div className="table-scroll">
@@ -1571,6 +1674,51 @@ export default function LoyaltyPage() {
             <Button onClick={submitAdjust} disabled={adjusting}>
               {adjusting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Apply
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={generateOpen} onOpenChange={(open) => !generating && setGenerateOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Generate loyalty cards</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Number of cards</Label>
+              <Input
+                type="number"
+                min={1}
+                max={250}
+                value={cardCount}
+                onChange={(e) => setCardCount(e.target.value)}
+                disabled={generating}
+              />
+            </div>
+            {generating && genProgress && <p className="text-sm text-gray-500">{genProgress}</p>}
+            <p className="text-xs text-gray-500">
+              Reserves new card numbers using your saved card design and downloads a ZIP of
+              print-ready artwork, a card number list (CSV) and a print spec sheet. Max 250 cards
+              per batch.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setGenerateOpen(false)} disabled={generating}>
+              Cancel
+            </Button>
+            <Button
+              onClick={async () => {
+                if (await generateAndDownload()) setGenerateOpen(false)
+              }}
+              disabled={generating}
+            >
+              {generating ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="mr-2 h-4 w-4" />
+              )}
+              Generate &amp; download
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -98,7 +98,7 @@ class InvoiceDetailScreen extends ConsumerWidget {
                 context,
                 ref.read(apiClientProvider),
                 '/invoices/${inv.id}/pdf',
-                'Invoice_${inv.number}.pdf',
+                _pdfFilename(inv.number, inv.partyName),
               ),
             ),
             PopupMenuButton<String>(
@@ -525,4 +525,16 @@ class _Meta extends StatelessWidget {
       Text(value, style: context.text.bodyMedium),
     ],
   );
+}
+
+/// `Invoice_<number>_<party>.pdf` — mirrors the backend's invoiceDownloadFilename.
+String _pdfFilename(String number, String partyName) {
+  String clean(String v) => v
+      .trim()
+      .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')
+      .replaceAll(RegExp(r'_+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  var party = clean(partyName);
+  if (party.length > 60) party = party.substring(0, 60).replaceAll(RegExp(r'_+$'), '');
+  return party.isEmpty ? 'Invoice_${clean(number)}.pdf' : 'Invoice_${clean(number)}_$party.pdf';
 }

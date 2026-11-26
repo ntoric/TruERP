@@ -39,6 +39,8 @@ func GetOrCreateLoyaltySettings(userID uuid.UUID) (*models.LoyaltySettings, erro
 	return &settings, nil
 }
 
+var errLoyaltyExcluded = errors.New("this customer is excluded from the loyalty program")
+
 const (
 	LoyaltyRewardPoints = "points"
 	LoyaltyRewardCash   = "cash"
@@ -133,6 +135,33 @@ func loyaltyEarnBase(tx *gorm.DB, userID uuid.UUID, settings *models.LoyaltySett
 	return computeEligibleMarginProfit(invoice.Items, costs, invoice.InvoiceDiscount+invoice.LoyaltyDiscount, settings.MinMarginPercent)
 }
 
+// invoiceLoyaltyEarnCash is the ₹ cashback an invoice earns, plus a note
+// naming the matched categories in category mode.
+func invoiceLoyaltyEarnCash(tx *gorm.DB, userID uuid.UUID, settings *models.LoyaltySettings, invoice *models.Invoice) (float64, string) {
+	if IsCategoryLoyalty(settings) {
+		e := invoiceCategoryLoyaltyEarn(tx, userID, settings, invoice)
+		return e.Value, e.summary()
+	}
+	return CalculateEarnCash(settings, loyaltyEarnBase(tx, userID, settings, invoice)), ""
+}
+
+// invoiceLoyaltyEarnPoints is the points an invoice earns, plus a note
+// naming the matched categories in category mode.
+func invoiceLoyaltyEarnPoints(tx *gorm.DB, userID uuid.UUID, settings *models.LoyaltySettings, invoice *models.Invoice) (int64, string) {
+	if IsCategoryLoyalty(settings) {
+		e := invoiceCategoryLoyaltyEarn(tx, userID, settings, invoice)
+		return int64(e.Value), e.summary()
+	}
+	return CalculateEarnPoints(settings, loyaltyEarnBase(tx, userID, settings, invoice)), ""
+}
+
+func earnNote(base, categories string) string {
+	if categories == "" {
+		return base
+	}
+	return base + " (" + categories + ")"
+}
+
 // IsCashLoyalty reports whether the store rewards customers with ₹ cashback
 // instead of points.
 func IsCashLoyalty(settings *models.LoyaltySettings) bool {
@@ -162,6 +191,9 @@ func ComputeLoyaltyCashRedemption(settings *models.LoyaltySettings, party *model
 	}
 	if party.PartyType != "customer" {
 		return 0, errors.New("loyalty cashback applies to customers only")
+	}
+	if party.LoyaltyExcluded {
+		return 0, errLoyaltyExcluded
 	}
 	if settings.MinRedeemAmount > 0 && amount < settings.MinRedeemAmount {
 		return 0, fmt.Errorf("minimum ₹%.2f cashback required to redeem", settings.MinRedeemAmount)
@@ -204,6 +236,9 @@ func ComputeLoyaltyRedemption(settings *models.LoyaltySettings, party *models.Pa
 	}
 	if party.PartyType != "customer" {
 		return 0, errors.New("loyalty points apply to customers only")
+	}
+	if party.LoyaltyExcluded {
+		return 0, errLoyaltyExcluded
 	}
 	if pointsToRedeem < settings.MinRedeemPoints {
 		return 0, fmt.Errorf("minimum %d points required to redeem", settings.MinRedeemPoints)
@@ -276,11 +311,11 @@ func applyLoyaltyCashForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Par
 	}
 
 	if invoice.Status != "draft" && invoice.Status != "cancelled" {
-		earned := CalculateEarnCash(settings, loyaltyEarnBase(tx, userID, settings, invoice))
+		earned, cats := invoiceLoyaltyEarnCash(tx, userID, settings, invoice)
 		if earned > 0 {
 			balance = roundMoney(balance + earned)
 			invoice.LoyaltyCashEarned = earned
-			if err := recordLoyaltyCashTransaction(tx, userID, party.ID, "earn", earned, balance, "invoice", &invoice.ID, invoice.InvoiceNumber, "Cashback earned on invoice"); err != nil {
+			if err := recordLoyaltyCashTransaction(tx, userID, party.ID, "earn", earned, balance, "invoice", &invoice.ID, invoice.InvoiceNumber, earnNote("Cashback earned on invoice", cats)); err != nil {
 				return err
 			}
 		}
@@ -302,7 +337,7 @@ func applyLoyaltyCashForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Par
 }
 
 func applyLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice, settings *models.LoyaltySettings, pointsRedeemed int64) error {
-	if party.PartyType != "customer" || settings == nil || !settings.IsEnabled {
+	if party.PartyType != "customer" || party.LoyaltyExcluded || settings == nil || !settings.IsEnabled {
 		return nil
 	}
 	if IsCashLoyalty(settings) {
@@ -319,11 +354,11 @@ func applyLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, 
 	}
 
 	if invoice.Status != "draft" && invoice.Status != "cancelled" {
-		earnPoints := CalculateEarnPoints(settings, loyaltyEarnBase(tx, userID, settings, invoice))
+		earnPoints, cats := invoiceLoyaltyEarnPoints(tx, userID, settings, invoice)
 		if earnPoints > 0 {
 			balance += earnPoints
 			invoice.LoyaltyPointsEarned = earnPoints
-			if err := recordLoyaltyTransaction(tx, userID, party.ID, "earn", earnPoints, balance, "invoice", &invoice.ID, invoice.InvoiceNumber, "Earned on invoice"); err != nil {
+			if err := recordLoyaltyTransaction(tx, userID, party.ID, "earn", earnPoints, balance, "invoice", &invoice.ID, invoice.InvoiceNumber, earnNote("Earned on invoice", cats)); err != nil {
 				return err
 			}
 		}
@@ -344,74 +379,119 @@ func applyLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, 
 	}).Error
 }
 
-func reverseLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice) error {
-	if party == nil || invoice == nil {
+// reverseLoyaltyForInvoice undoes what an invoice did to the customer's
+// loyalty balances: earned points/cashback are taken back and redeemed
+// points/cashback are given back. action ("deletion", "cancellation") goes
+// into the ledger notes. Invoices already reversed (cancelled, then deleted)
+// are left alone. The balance may go negative when the customer already
+// spent what this invoice earned; that is the honest position and blocks
+// redemption until new earnings cover it.
+func reverseLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice, action string) error {
+	if party == nil || invoice == nil || party.ID == uuid.Nil || invoice.LoyaltyReversed {
 		return nil
 	}
-	// Reverse based on what the invoice recorded, not the current reward type,
-	// so switching modes later still reverses old invoices correctly.
-	if err := reverseLoyaltyCashForInvoice(tx, userID, party, invoice); err != nil {
-		return err
-	}
-	if invoice.LoyaltyPointsRedeemed == 0 && invoice.LoyaltyPointsEarned == 0 {
+	if invoice.LoyaltyPointsEarned == 0 && invoice.LoyaltyPointsRedeemed == 0 &&
+		invoice.LoyaltyCashEarned == 0 && invoice.LoyaltyCashRedeemed == 0 {
 		return nil
 	}
-
-	balance := party.LoyaltyPoints
-	if invoice.LoyaltyPointsEarned > 0 {
-		balance -= invoice.LoyaltyPointsEarned
-		if err := recordLoyaltyTransaction(
-			tx, userID, party.ID, "adjust", -invoice.LoyaltyPointsEarned, balance,
-			"invoice", &invoice.ID, invoice.InvoiceNumber, "Reversed earned points on invoice deletion",
-		); err != nil {
-			return err
-		}
-	}
-	if invoice.LoyaltyPointsRedeemed > 0 {
-		balance += invoice.LoyaltyPointsRedeemed
-		if err := recordLoyaltyTransaction(
-			tx, userID, party.ID, "adjust", invoice.LoyaltyPointsRedeemed, balance,
-			"invoice", &invoice.ID, invoice.InvoiceNumber, "Restored redeemed points on invoice deletion",
-		); err != nil {
-			return err
-		}
-	}
-
-	if err := tx.Model(party).Update("loyalty_points", balance).Error; err != nil {
+	if err := postInvoiceLoyalty(tx, userID, party, invoice, -1,
+		"adjust", "Reversed earned points on invoice "+action, "Reversed earned cashback on invoice "+action,
+		"adjust", "Restored redeemed points on invoice "+action, "Restored redeemed cashback on invoice "+action); err != nil {
 		return err
 	}
-	party.LoyaltyPoints = balance
+	invoice.LoyaltyReversed = true
+	return tx.Model(&models.Invoice{}).Where("id = ?", invoice.ID).Update("loyalty_reversed", true).Error
+}
+
+// reinstateLoyaltyForInvoice re-applies a reversed invoice's recorded
+// loyalty when the invoice is reinstated: redeemed points/cashback are taken
+// again and earned points/cashback are credited again.
+func reinstateLoyaltyForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice) error {
+	if party == nil || invoice == nil || party.ID == uuid.Nil || !invoice.LoyaltyReversed {
+		return nil
+	}
+	const note = " on invoice reinstatement"
+	if err := postInvoiceLoyalty(tx, userID, party, invoice, 1,
+		"earn", "Earned points re-credited"+note, "Earned cashback re-credited"+note,
+		"redeem", "Redeemed points re-applied"+note, "Redeemed cashback re-applied"+note); err != nil {
+		return err
+	}
+	invoice.LoyaltyReversed = false
+	return tx.Model(&models.Invoice{}).Where("id = ?", invoice.ID).Update("loyalty_reversed", false).Error
+}
+
+// postInvoiceLoyalty books an invoice's recorded earn and redeem amounts
+// against the customer's balances: sign +1 applies them as the original sale
+// did (earn credited, redeem debited), -1 reverses them.
+func postInvoiceLoyalty(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice, sign int,
+	earnType, earnPointsNote, earnCashNote, redeemType, redeemPointsNote, redeemCashNote string) error {
+	if invoice.LoyaltyPointsEarned != 0 || invoice.LoyaltyPointsRedeemed != 0 {
+		balance := party.LoyaltyPoints
+		if v := invoice.LoyaltyPointsEarned; v > 0 {
+			balance += int64(sign) * v
+			if err := recordLoyaltyTransaction(tx, userID, party.ID, earnType, int64(sign)*v, balance,
+				"invoice", &invoice.ID, invoice.InvoiceNumber, earnPointsNote); err != nil {
+				return err
+			}
+		}
+		if v := invoice.LoyaltyPointsRedeemed; v > 0 {
+			balance -= int64(sign) * v
+			if err := recordLoyaltyTransaction(tx, userID, party.ID, redeemType, -int64(sign)*v, balance,
+				"invoice", &invoice.ID, invoice.InvoiceNumber, redeemPointsNote); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(party).Update("loyalty_points", balance).Error; err != nil {
+			return err
+		}
+		party.LoyaltyPoints = balance
+	}
+	if invoice.LoyaltyCashEarned != 0 || invoice.LoyaltyCashRedeemed != 0 {
+		balance := party.LoyaltyCash
+		f := float64(sign)
+		if v := invoice.LoyaltyCashEarned; v > 0 {
+			balance = roundMoney(balance + f*v)
+			if err := recordLoyaltyCashTransaction(tx, userID, party.ID, earnType, f*v, balance,
+				"invoice", &invoice.ID, invoice.InvoiceNumber, earnCashNote); err != nil {
+				return err
+			}
+		}
+		if v := invoice.LoyaltyCashRedeemed; v > 0 {
+			balance = roundMoney(balance - f*v)
+			if err := recordLoyaltyCashTransaction(tx, userID, party.ID, redeemType, -f*v, balance,
+				"invoice", &invoice.ID, invoice.InvoiceNumber, redeemCashNote); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(party).Update("loyalty_cash", balance).Error; err != nil {
+			return err
+		}
+		party.LoyaltyCash = balance
+	}
 	return nil
 }
 
-func reverseLoyaltyCashForInvoice(tx *gorm.DB, userID uuid.UUID, party *models.Party, invoice *models.Invoice) error {
-	if invoice.LoyaltyCashEarned == 0 && invoice.LoyaltyCashRedeemed == 0 {
+// syncInvoiceLoyaltyOnStatusChange reverses an invoice's loyalty when it is
+// cancelled and re-applies it when a cancelled invoice is reinstated.
+func syncInvoiceLoyaltyOnStatusChange(db *gorm.DB, userID uuid.UUID, invoice *models.Invoice, prevStatus string) error {
+	cancelling := prevStatus != "cancelled" && invoice.Status == "cancelled"
+	reinstating := prevStatus == "cancelled" && invoice.Status != "cancelled"
+	if (!cancelling && !reinstating) || invoice.PartyID == uuid.Nil {
 		return nil
 	}
-	balance := party.LoyaltyCash
-	if invoice.LoyaltyCashEarned > 0 {
-		balance = roundMoney(balance - invoice.LoyaltyCashEarned)
-		if err := recordLoyaltyCashTransaction(
-			tx, userID, party.ID, "adjust", -invoice.LoyaltyCashEarned, balance,
-			"invoice", &invoice.ID, invoice.InvoiceNumber, "Reversed earned cashback on invoice deletion",
-		); err != nil {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var party models.Party
+		if err := tx.Where("user_id = ? AND id = ?", userID, invoice.PartyID).First(&party).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
-	}
-	if invoice.LoyaltyCashRedeemed > 0 {
-		balance = roundMoney(balance + invoice.LoyaltyCashRedeemed)
-		if err := recordLoyaltyCashTransaction(
-			tx, userID, party.ID, "adjust", invoice.LoyaltyCashRedeemed, balance,
-			"invoice", &invoice.ID, invoice.InvoiceNumber, "Restored redeemed cashback on invoice deletion",
-		); err != nil {
-			return err
+		if cancelling {
+			return reverseLoyaltyForInvoice(tx, userID, &party, invoice, "cancellation")
 		}
-	}
-	if err := tx.Model(party).Update("loyalty_cash", balance).Error; err != nil {
-		return err
-	}
-	party.LoyaltyCash = balance
-	return nil
+		return reinstateLoyaltyForInvoice(tx, userID, &party, invoice)
+	})
 }
 
 // AdjustPartyLoyaltyCash manually credits (positive) or debits (negative) the
@@ -460,6 +540,12 @@ type invoiceLoyaltyPrint struct {
 // the invoice has no loyalty ledger entries). Expects invoice.Party preloaded.
 func invoiceLoyaltyPrintSummary(invoice models.Invoice) *invoiceLoyaltyPrint {
 	if utils.DB == nil || invoice.Party.ID == uuid.Nil || invoice.Party.PartyType != "customer" {
+		return nil
+	}
+	// Excluded customers get no loyalty block unless this invoice predates
+	// the exclusion and actually moved their balance.
+	if invoice.Party.LoyaltyExcluded && invoice.LoyaltyDiscount == 0 &&
+		invoice.LoyaltyPointsEarned == 0 && invoice.LoyaltyCashEarned == 0 {
 		return nil
 	}
 	var settings models.LoyaltySettings

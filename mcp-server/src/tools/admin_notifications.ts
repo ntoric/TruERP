@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, zUuid, zPage, zPerPage, type Ctx } from "./helpers.js";
+import { endpoint, fileUploadEndpoint, zUuid, zPage, zPerPage, type Ctx } from "./helpers.js";
 
 export function registerAdminNotificationTools(server: McpServer, ctx: Ctx) {
   // ---- Notification Events ----
@@ -148,4 +148,13 @@ export function registerAdminNotificationTools(server: McpServer, ctx: Ctx) {
     },
   );
   endpoint(server, ctx, "delete_admin_announcement", "Delete an announcement (super admin).", "DELETE", "/api/v1/admin/announcements/:id", { id: zUuid }, { destructive: true });
+  fileUploadEndpoint(
+    server,
+    ctx,
+    "upload_announcement_image",
+    "Upload an image for an in-app announcement (super admin); returns its URL to use in create/update announcement.",
+    "/api/v1/admin/announcements/image",
+    {},
+    { field: "image", defaultFileName: "announcement.png" },
+  );
 }

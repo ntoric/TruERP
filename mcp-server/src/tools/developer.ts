@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { endpoint, custom, zUuid, type Ctx } from "./helpers.js";
+import { endpoint, downloadEndpoint, custom, zUuid, mergeUpdateEndpoint, type Ctx } from "./helpers.js";
 
 export function registerDeveloperTools(server: McpServer, ctx: Ctx) {
   // ---- Developer Settings ----
@@ -109,4 +109,57 @@ export function registerDeveloperTools(server: McpServer, ctx: Ctx) {
   );
 
   endpoint(server, ctx, "delete_db_backup_record", "Delete a database backup record and its archive file.", "DELETE", "/api/v1/developer-settings/db-backup/records/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Integrations ----------
+  endpoint(server, ctx, "get_integrations_overview", "Which integrations are configured (AI, WhatsApp gateway, e-mail, SMS, Telegram…).", "GET", "/api/v1/developer-settings/integrations");
+  endpoint(server, ctx, "get_ai_integration", "Get the AI provider settings (used for AI HSN search and AI bill parsing). Keys are masked.", "GET", "/api/v1/developer-settings/integrations/ai");
+  const zAI = {
+    enable_ai_hsn_search: z.boolean().optional(),
+    enable_ai_bill_parsing: z.boolean().optional(),
+    provider: z.string().optional().describe("openai, anthropic, gemini, openrouter, ollama, custom"),
+    model: z.string().optional(),
+    base_url: z.string().optional().describe("For custom/OpenAI-compatible providers"),
+    api_key: z.string().optional().describe("Only to set or change the key"),
+    clear_api_key: z.boolean().optional(),
+    gemini_api_key: z.string().optional(),
+    clear_gemini_api_key: z.boolean().optional(),
+  };
+  mergeUpdateEndpoint(
+    server,
+    ctx,
+    "update_ai_integration",
+    "Configure the AI provider used for AI HSN search and AI bill parsing.",
+    "/api/v1/developer-settings/integrations/ai",
+    "/api/v1/developer-settings/integrations/ai",
+    zAI,
+    { secretKeys: ["api_key", "gemini_api_key", "clear_api_key", "clear_gemini_api_key"] },
+  );
+  endpoint(server, ctx, "list_ai_models", "List models available from an AI provider (uses the saved key unless api_key is given).", "POST", "/api/v1/developer-settings/integrations/ai/models", zAI, { readOnly: true });
+  endpoint(server, ctx, "test_ai_integration", "Send a test request to the AI provider.", "POST", "/api/v1/developer-settings/integrations/ai/test", zAI, { readOnly: true });
+  endpoint(server, ctx, "get_whatsapp_gateway_integration", "Get the WhatsApp gateway settings (provider, phone number id). Keys are masked.", "GET", "/api/v1/developer-settings/integrations/whatsapp-gateway");
+  mergeUpdateEndpoint(
+    server,
+    ctx,
+    "update_whatsapp_gateway_integration",
+    "Configure the WhatsApp gateway used for invoices, statements and campaigns.",
+    "/api/v1/developer-settings/integrations/whatsapp-gateway",
+    "/api/v1/developer-settings/integrations/whatsapp-gateway",
+    {
+      provider: z.string().optional().describe("e.g. meta, twilio, gupshup, wati"),
+      api_key: z.string().optional().describe("Only to set or change the key"),
+      clear_api_key: z.boolean().optional(),
+      phone_number_id: z.string().optional(),
+      account_sid: z.string().optional(),
+    },
+    { secretKeys: ["api_key", "clear_api_key"] },
+  );
+  downloadEndpoint(
+    server,
+    ctx,
+    "download_db_backup",
+    "Download a stored database backup file by record id (super admin). Large backups exceed the download limit; fetch them from the storage destination instead.",
+    "/api/v1/developer-settings/db-backup/records/:id/download",
+    { id: zUuid },
+    "backup.dump",
+  );
 }

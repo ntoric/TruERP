@@ -1,0 +1,9 @@
+# Example: run the MCP server next to an existing TruERP backend.
+services:
+  truerp-mcp:
+    build: .
+    image: truerp-mcp-server:2.0.0
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8089:8089"   # put an HTTPS reverse proxy in front

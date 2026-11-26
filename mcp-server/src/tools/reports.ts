@@ -1,15 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  endpoint,
-  zUuid,
-  zDate,
-  zPage,
-  zPerPage,
-  zSearch,
-  zFromToDate,
-  type Ctx,
-} from "./helpers.js";
+import { endpoint, zUuid, zDate, zPage, zPerPage, zSearch, zFromToDate, downloadEndpoint, mergeUpdateEndpoint, type Ctx } from "./helpers.js";
 
 const zPeriod = z.string().optional().describe("Period grain: daily|weekly|monthly|yearly (default monthly)");
 const zPeriodRange = {
@@ -363,4 +354,76 @@ export function registerReportTools(server: McpServer, ctx: Ctx) {
     { id: zUuid, name: z.string().optional(), code: z.string().optional(), exemption_type: z.string().optional(), description: z.string().optional(), max_amount: z.number().optional(), valid_from: zDate.optional(), valid_until: zDate.optional(), is_applicable: z.boolean().optional(), notes: z.string().optional() },
   );
   endpoint(server, ctx, "delete_tax_exemption", "Delete a tax exemption.", "DELETE", "/api/v1/tax-exemptions/:id", { id: zUuid }, { destructive: true });
+
+  // ---------- Report downloads (PDF / Excel / CSV) ----------
+  const zDay = { date: zDate.optional().describe("Report date (default today)") };
+  downloadEndpoint(server, ctx, "export_daily_report_pdf", "Download the daily report as PDF.", "/api/v1/dashboard/daily-report/pdf", zDay, "daily-report.pdf");
+  downloadEndpoint(server, ctx, "export_daily_report_csv", "Download the daily report as CSV.", "/api/v1/dashboard/daily-report/export", zDay, "daily-report.csv");
+  downloadEndpoint(server, ctx, "export_periodic_report_pdf", "Download the periodic report as PDF.", "/api/v1/dashboard/periodic-report/pdf", zPeriodRange, "periodic-report.pdf");
+  downloadEndpoint(server, ctx, "export_periodic_report_csv", "Download the periodic report as CSV.", "/api/v1/dashboard/periodic-report/export", zPeriodRange, "periodic-report.csv");
+  downloadEndpoint(server, ctx, "export_profit_loss_report_pdf", "Download the profit & loss report as PDF.", "/api/v1/dashboard/profit-loss-report/pdf", zPeriodRange, "profit-loss.pdf");
+  downloadEndpoint(server, ctx, "export_profit_loss_report_excel", "Download the profit & loss report as Excel.", "/api/v1/dashboard/profit-loss-report/excel", zPeriodRange, "profit-loss.xlsx");
+  downloadEndpoint(server, ctx, "export_stock_report_pdf", "Download the stock report as PDF.", "/api/v1/dashboard/stock-report/pdf", zPeriodRange, "stock-report.pdf");
+  downloadEndpoint(server, ctx, "export_stock_report_excel", "Download the stock report as Excel.", "/api/v1/dashboard/stock-report/excel", zPeriodRange, "stock-report.xlsx");
+  const zBillwise = { ...zFromToDate, party_id: zUuid.optional(), search: zSearch, sort: z.string().optional() };
+  downloadEndpoint(server, ctx, "export_billwise_profit_report_pdf", "Download the bill-wise profit report as PDF.", "/api/v1/dashboard/billwise-profit-report/pdf", zBillwise, "billwise-profit.pdf");
+  downloadEndpoint(server, ctx, "export_billwise_profit_report_excel", "Download the bill-wise profit report as Excel.", "/api/v1/dashboard/billwise-profit-report/excel", zBillwise, "billwise-profit.xlsx");
+  const zDailyProfit = { date: zDate.optional(), sort: z.string().optional() };
+  downloadEndpoint(server, ctx, "export_daily_profit_report_pdf", "Download the daily profit report as PDF.", "/api/v1/dashboard/daily-profit-report/pdf", zDailyProfit, "daily-profit.pdf");
+  downloadEndpoint(server, ctx, "export_daily_profit_report_excel", "Download the daily profit report as Excel.", "/api/v1/dashboard/daily-profit-report/excel", zDailyProfit, "daily-profit.xlsx");
+
+  // ---------- Party balance report ----------
+  const zPartyBalance = {
+    date: zDate.optional().describe("Balances as of this date (default today)"),
+    party_type: z.string().optional().describe("customer | vendor | all"),
+    search: zSearch,
+  };
+  endpoint(server, ctx, "get_party_balance_report", "Receivable/payable balance of every party as of a date.", "GET", "/api/v1/dashboard/party-balance-report", zPartyBalance);
+  downloadEndpoint(server, ctx, "export_party_balance_report_pdf", "Download the party balance report as PDF.", "/api/v1/dashboard/party-balance-report/pdf", zPartyBalance, "party-balance.pdf");
+  downloadEndpoint(server, ctx, "export_party_balance_report_excel", "Download the party balance report as Excel.", "/api/v1/dashboard/party-balance-report/excel", zPartyBalance, "party-balance.xlsx");
+
+  // ---------- Scheduled report e-mails ----------
+  endpoint(server, ctx, "get_report_email_settings", "Get the scheduled daily/periodic report e-mail settings.", "GET", "/api/v1/dashboard/report-email-settings");
+  mergeUpdateEndpoint(
+    server,
+    ctx,
+    "update_report_email_settings",
+    "Configure the scheduled report e-mail (recipients, period, send time, Telegram copy).",
+    "/api/v1/dashboard/report-email-settings",
+    "/api/v1/dashboard/report-email-settings",
+    {
+      is_enabled: z.boolean().optional(),
+      recipient_emails: z.string().optional().describe("Comma-separated e-mail addresses"),
+      period: z.string().optional().describe("daily | weekly | monthly"),
+      send_time: z.string().optional().describe("HH:MM"),
+      subject: z.string().optional(),
+      send_telegram: z.boolean().optional(),
+    },
+  );
+  endpoint(server, ctx, "send_report_email_now", "Send the scheduled report e-mail now.", "POST", "/api/v1/dashboard/report-email-settings/send-now", { date: zDate.optional() }, { paramStyle: "query" });
+  endpoint(server, ctx, "get_server_time", "Server clock and time zone used for scheduled reports.", "GET", "/api/v1/dashboard/report-email-settings/server-time");
+  endpoint(server, ctx, "get_party_balance_report_email_settings", "Get the scheduled party balance report e-mail settings.", "GET", "/api/v1/dashboard/party-balance-report/email-settings");
+  mergeUpdateEndpoint(
+    server,
+    ctx,
+    "update_party_balance_report_email_settings",
+    "Configure the scheduled party balance report e-mail.",
+    "/api/v1/dashboard/party-balance-report/email-settings",
+    "/api/v1/dashboard/party-balance-report/email-settings",
+    {
+      is_enabled: z.boolean().optional(),
+      recipient_emails: z.string().optional().describe("Comma-separated e-mail addresses"),
+      report_day: z.string().optional().describe("Day to send, e.g. monday or 1"),
+      party_type: z.string().optional(),
+      send_time: z.string().optional().describe("HH:MM"),
+      subject: z.string().optional(),
+      send_telegram: z.boolean().optional(),
+    },
+  );
+  endpoint(server, ctx, "send_party_balance_report_email_now", "Send the party balance report e-mail now.", "POST", "/api/v1/dashboard/party-balance-report/email-settings/send-now", { date: zDate.optional() }, { paramStyle: "query" });
+
+  // ---------- Tax master lookups ----------
+  endpoint(server, ctx, "get_tax_rate", "Get one tax rate.", "GET", "/api/v1/tax-rates/:id", { id: zUuid });
+  endpoint(server, ctx, "get_tax_rule", "Get one tax rule.", "GET", "/api/v1/tax-rules/:id", { id: zUuid });
+  endpoint(server, ctx, "get_tax_exemption", "Get one tax exemption.", "GET", "/api/v1/tax-exemptions/:id", { id: zUuid });
 }
