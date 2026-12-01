@@ -1,5 +1,7 @@
 'use client'
 
+import { can } from '@/lib/permissions'
+import Allow from '@/components/Allow'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStatsDefaultOpen } from '@/hooks/useAppearance'
 import Link from 'next/link'
@@ -54,6 +56,7 @@ import {
 } from '@/lib/a4LabelSheets'
 import PageHeaderActions from '@/components/layout/PageHeaderActions'
 import BrandLoader from '@/components/BrandLoader'
+import PrintInvoiceDialog, { type PrintInvoiceTarget } from '@/components/PrintInvoiceDialog'
 
 const THERMAL_LABEL_DIMENSIONS: Record<BarcodeLabelSize, { width: number; height: number }> = {
   '1inch': { width: 25.4, height: 15 },
@@ -102,7 +105,7 @@ export default function PurchaseInvoicesPage() {
   const { confirm, confirmDialog } = useConfirmDialog()
   const { user } = useAuth()
   const canMigrate = isSuperAdmin(user?.role)
-  const canDelete = canMigrate
+  const canDelete = can(user, 'purchases.delete')
   const [bills, setBills] = useState<PurchaseBill[]>([])
   const [stats, setStats] = useState<PurchaseBillStats>({ total_purchase: 0, paid: 0, unpaid: 0 })
   const [showStats, setShowStats] = useStatsDefaultOpen()
@@ -120,6 +123,7 @@ export default function PurchaseInvoicesPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const [selectedBills, setSelectedBills] = useState<Set<string>>(new Set())
   const [labelModal, setLabelModal] = useState<string | null>(null)
+  const [printTarget, setPrintTarget] = useState<PrintInvoiceTarget | null>(null)
   const [labelConfig, setLabelConfig] = useState({
     paperSize: 'a4' as string,
     sheetPreset: '48.5x25.4' as A4LabelSheetPresetKey,
@@ -759,14 +763,14 @@ export default function PurchaseInvoicesPage() {
               Stats
               {showStats ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
-            <Button
+            <Allow any="products.create"><Button
               type="button"
               variant="outline"
               onClick={() => setShowBulkCreateProducts(true)}
             >
               <Package className="mr-2 h-4 w-4" />
               Bulk Create Products
-            </Button>
+            </Button></Allow>
             <Button
               type="button"
               variant="outline"
@@ -780,9 +784,9 @@ export default function PurchaseInvoicesPage() {
               )}
               Export
             </Button>
-            <Link href="/purchase-invoices/create">
+            <Allow any="purchases.create"><Link href="/purchase-invoices/create">
               <Button><Plus className="mr-2 h-4 w-4" /> New Purchase Invoice</Button>
-            </Link>
+            </Link></Allow>
           </PageHeaderActions>
         </div>
 
@@ -887,13 +891,13 @@ export default function PurchaseInvoicesPage() {
                         )}
                         Download PDF
                       </Button>
-                      <Button variant="outline" size="sm" onClick={handleBulkMarkPaid}>
+                      <Allow any="purchases.update"><Button variant="outline" size="sm" onClick={handleBulkMarkPaid}>
                         Mark as Paid
-                      </Button>
+                      </Button></Allow>
                       {canDelete && (
-                        <Button variant="outline" size="sm" className="text-red-600 hover:bg-red-50" onClick={handleBulkDelete}>
+                        <Allow any="purchases.delete"><Button variant="outline" size="sm" className="text-red-600 hover:bg-red-50" onClick={handleBulkDelete}>
                           <Trash2 className="mr-1 h-3.5 w-3.5" /> Delete
-                        </Button>
+                        </Button></Allow>
                       )}
                     </div>
                   </div>
@@ -959,11 +963,19 @@ export default function PurchaseInvoicesPage() {
                                   View
                                 </Link>
                               </DropdownMenuItem>
-                              <DropdownMenuItem asChild>
+                              <Allow any="purchases.update"><DropdownMenuItem asChild>
                                 <Link href={`/purchase-invoices/create?id=${bill.id}`} className="flex items-center">
                                   <Edit className="mr-2 h-4 w-4" />
                                   Edit
                                 </Link>
+                              </DropdownMenuItem></Allow>
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setPrintTarget({ documentType: 'purchase_bill', documentId: bill.id, documentNumber: bill.bill_number })
+                                }
+                              >
+                                <Printer className="mr-2 h-4 w-4" />
+                                Print Invoice
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handlePrintLabels(bill.id)}>
                                 <Printer className="mr-2 h-4 w-4" />
@@ -980,18 +992,18 @@ export default function PurchaseInvoicesPage() {
                                 </DropdownMenuItem>
                               )}
                               {bill.status !== 'paid' && (
-                                <DropdownMenuItem onClick={() => handleMarkPaid(bill.id)}>
+                                <Allow any="purchases.update"><DropdownMenuItem onClick={() => handleMarkPaid(bill.id)}>
                                   <X className="mr-2 h-4 w-4" />
                                   Mark as Paid
-                                </DropdownMenuItem>
+                                </DropdownMenuItem></Allow>
                               )}
-                              <DropdownMenuItem
+                              <Allow any="purchases.delete"><DropdownMenuItem
                                 onClick={() => handleDeleteBill(bill.id)}
                                 className="text-red-600"
                               >
                                 <Trash2 className="mr-2 h-4 w-4" />
                                 Delete
-                              </DropdownMenuItem>
+                              </DropdownMenuItem></Allow>
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </td>
@@ -1005,11 +1017,11 @@ export default function PurchaseInvoicesPage() {
                             title="No purchase invoices yet"
                             hint="Record your first purchase invoice to track what you owe suppliers."
                             action={
-                              <Link href="/purchase-invoices/create">
+                              <Allow any="purchases.create"><Link href="/purchase-invoices/create">
                                 <Button size="sm">
                                   <Plus className="mr-1.5 h-4 w-4" /> New Purchase Invoice
                                 </Button>
-                              </Link>
+                              </Link></Allow>
                             }
                           />
                         </td>
@@ -1182,6 +1194,7 @@ export default function PurchaseInvoicesPage() {
       />
 
       {confirmDialog}
+      <PrintInvoiceDialog target={printTarget} onClose={() => setPrintTarget(null)} />
     </DashboardLayout>
   )
 }

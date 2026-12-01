@@ -118,12 +118,16 @@ func (ft *FlexibleTime) Ptr() *time.Time {
 }
 
 type User struct {
-	ID                     uuid.UUID      `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
-	Name                   string         `json:"name" gorm:"not null"`
-	Email                  string         `json:"email" gorm:"unique;not null"`
-	Password               string         `json:"-" gorm:"not null"`
-	Phone                  string         `json:"phone"`
-	Role                   string         `json:"role" gorm:"default:'owner'"`
+	ID       uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	Name     string    `json:"name" gorm:"not null"`
+	Email    string    `json:"email" gorm:"unique;not null"`
+	Password string    `json:"-" gorm:"not null"`
+	Phone    string    `json:"phone"`
+	Role     string    `json:"role" gorm:"default:'owner'"`
+	// BuiltinRoles is the comma-separated set of built-in roles held; Role is
+	// the most privileged of them. Empty means just Role, or, when the user has
+	// custom roles (user_roles), custom roles only.
+	BuiltinRoles           string         `json:"-" gorm:"default:''"`
 	StoreID                *uuid.UUID     `json:"store_id,omitempty" gorm:"type:uuid;index"`
 	Store                  *Store         `json:"store,omitempty" gorm:"foreignKey:StoreID"`
 	IsStoreOwner           bool           `json:"is_store_owner" gorm:"default:false"`
@@ -342,9 +346,12 @@ type InvoiceItem struct {
 	// PurchasePrice snapshots the product's purchase price when the item was billed.
 	PurchasePrice *float64 `json:"purchase_price,omitempty"`
 	// StockBalance snapshots the product's remaining stock when the item was billed.
-	StockBalance *float64  `json:"stock_balance,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	StockBalance *float64 `json:"stock_balance,omitempty"`
+	// LineNo is the item's 1-based position on the bill, so every view
+	// (app preview, A4 print, thermal) lists items in the order entered.
+	LineNo    int       `json:"line_no" gorm:"default:0"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Payment struct {
@@ -617,14 +624,16 @@ type ProfitLossReport struct {
 // BillwiseProfitItem is one invoice line's margin contribution inside a
 // BillwiseProfitBill.
 type BillwiseProfitItem struct {
-	Description string  `json:"description"`
-	Quantity    float64 `json:"quantity"`
-	UnitPrice   float64 `json:"unit_price"`
-	DiscountPct float64 `json:"discount_pct"`
-	CostPrice   float64 `json:"cost_price"`  // product purchase price used as unit cost
-	SaleAmount  float64 `json:"sale_amount"` // qty × unit_price × (1 − discount/100)
-	CostAmount  float64 `json:"cost_amount"` // qty × cost_price
-	Profit      float64 `json:"profit"`
+	ProductID   *uuid.UUID `json:"product_id,omitempty"`
+	Description string     `json:"description"`
+	Quantity    float64    `json:"quantity"`
+	UnitPrice   float64    `json:"unit_price"`
+	DiscountPct float64    `json:"discount_pct"`
+	CostPrice   float64    `json:"cost_price"`  // product purchase price used as unit cost
+	SaleAmount  float64    `json:"sale_amount"` // qty × unit_price × (1 − discount/100)
+	CostAmount  float64    `json:"cost_amount"` // qty × cost_price
+	Profit      float64    `json:"profit"`      // sale_amount − cost_amount (before invoice-level discount/returns)
+	MarginPct   float64    `json:"margin_pct"`
 }
 
 // BillwiseProfitBill is one invoice's profit row in the billwise profit report.
@@ -1765,8 +1774,11 @@ type StaffAdvancePayment struct {
 	BankAccount           *BankAccount   `json:"bank_account,omitempty" gorm:"foreignKey:BankAccountID"`
 	Reference             string         `json:"reference"`
 	Notes                 string         `json:"notes"`
-	Status                string         `json:"status" gorm:"default:'pending'"` // pending, partial, recovered
+	Status                string         `json:"status" gorm:"default:'pending'"` // pending, partial, recovered, cancelled
 	ExpenseID             *uuid.UUID     `json:"expense_id,omitempty" gorm:"type:uuid;index"`
+	CancelReason          string         `json:"cancel_reason,omitempty"`
+	CancelledAt           *time.Time     `json:"cancelled_at,omitempty"`
+	CancelledBy           string         `json:"cancelled_by,omitempty"`
 	RecoveredByPayrollID  *uuid.UUID     `json:"recovered_by_payroll_id,omitempty" gorm:"type:uuid;index"`
 	PayrollRecoveryAmount float64        `json:"payroll_recovery_amount" gorm:"default:0"`
 	CreatedAt             time.Time      `json:"created_at"`
@@ -2450,12 +2462,17 @@ type UserActionCount struct {
 }
 
 type Role struct {
-	ID          uuid.UUID      `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
-	UserID      uuid.UUID      `json:"user_id" gorm:"type:uuid;not null;index"`
-	Name        string         `json:"name" gorm:"not null"`
-	Description string         `json:"description"`
-	IsDefault   bool           `json:"is_default" gorm:"default:false"`
-	IsActive    bool           `json:"is_active" gorm:"default:true"`
+	ID          uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID      uuid.UUID `json:"user_id" gorm:"type:uuid;not null;index"`
+	Name        string    `json:"name" gorm:"not null"`
+	Description string    `json:"description"`
+	IsDefault   bool      `json:"is_default" gorm:"default:false"`
+	IsActive    bool      `json:"is_active" gorm:"default:true"`
+	// SystemKey links a seeded role to the user role it describes
+	// (super_admin, admin, manager, accountant, staff). Empty for custom
+	// roles. System roles can't be deleted and receive newly added
+	// permissions from their default template automatically.
+	SystemKey   string         `json:"system_key" gorm:"index"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
@@ -2467,7 +2484,10 @@ type Permission struct {
 	Name        string    `json:"name" gorm:"not null;uniqueIndex"`
 	Resource    string    `json:"resource" gorm:"not null"` // invoices, payments, parties, etc.
 	Action      string    `json:"action" gorm:"not null"`   // create, read, update, delete, export
+	Module      string    `json:"module"`                   // UI grouping, e.g. "Sales invoices"
+	Label       string    `json:"label"`                    // short human-readable name, e.g. "Create sales invoices"
 	Description string    `json:"description"`
+	SortOrder   int       `json:"sort_order" gorm:"default:0"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -3542,4 +3562,32 @@ type PartyStatementSchedule struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
+}
+
+// PartyStatementRunOverride changes one party's statement for a single run of
+// a schedule; the party record and later runs are untouched. Rows are never
+// edited in place: saving again soft-deletes the old row and adds a new one,
+// so a PDF link already sent keeps serving exactly what was sent.
+type PartyStatementRunOverride struct {
+	ID         uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID     uuid.UUID `json:"user_id" gorm:"type:uuid;not null;index"`
+	ScheduleID uuid.UUID `json:"schedule_id" gorm:"type:uuid;not null;index:idx_party_statement_run_override"`
+	RunKey     string    `json:"run_key" gorm:"not null;index:idx_party_statement_run_override"` // the run's time, RFC 3339 UTC
+	PartyID    uuid.UUID `json:"party_id" gorm:"type:uuid;not null"`
+
+	Skip bool `json:"skip"` // send this party nothing in this run
+	// Channel is what Recipient belongs to: a mobile number (whatsapp) or chat
+	// ID (telegram). Recipient is ignored if the schedule changes channel.
+	Channel   string `json:"channel"`
+	Recipient string `json:"recipient"`
+	// Details shown in the message and PDF; empty = from the party record.
+	PartyName string `json:"party_name"`
+	Address   string `json:"address" gorm:"type:text"`
+	GSTIN     string `json:"gstin"`
+	// Statement period; empty = the schedule's period.
+	FromDate string `json:"from_date"`
+	ToDate   string `json:"to_date"`
+
+	CreatedAt time.Time      `json:"created_at"`
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
 }
