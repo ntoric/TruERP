@@ -9,6 +9,8 @@ import (
 
 	"truerp/models"
 	"truerp/utils"
+
+	"github.com/google/uuid"
 )
 
 // agentClient registers a user-bound client (as the OAuth clients UI does)
@@ -63,7 +65,7 @@ func TestCustomerTools(t *testing.T) {
 		Tools []struct{ Name string } `json:"tools"`
 	}
 	_ = json.Unmarshal(decode(t, w).Result, &list)
-	if len(list.Tools) != 10 {
+	if len(list.Tools) != 11 {
 		t.Fatalf("customer toolset: %d tools", len(list.Tools))
 	}
 
@@ -74,6 +76,26 @@ func TestCustomerTools(t *testing.T) {
 	}
 	if res := f.call(t, agent, sid, "my_invoices", `{"customer_identity":"phone:+919876543210"}`); res.IsError {
 		t.Fatalf("my_invoices: %s", text(res))
+	}
+
+	// STOP via the bot unsubscribes the customer's number from WhatsApp
+	// marketing; START subscribes it again.
+	res = f.call(t, agent, sid, "set_my_promotions", `{"customer_identity":"phone:+919876543210","receive":false}`)
+	if res.IsError || !strings.Contains(text(res), `"whatsapp_promotions": false`) {
+		t.Fatalf("set_my_promotions(false): %s", text(res))
+	}
+	var n int64
+	utils.DB.Model(&models.MarketingOptOut{}).Where("recipient = ?", "919876543210").Count(&n)
+	if n != 1 {
+		t.Fatalf("opt-out rows after STOP = %d, want 1", n)
+	}
+	res = f.call(t, agent, sid, "set_my_promotions", `{"customer_identity":"phone:+919876543210","receive":true}`)
+	if res.IsError {
+		t.Fatalf("set_my_promotions(true): %s", text(res))
+	}
+	utils.DB.Model(&models.MarketingOptOut{}).Where("recipient = ?", "919876543210").Count(&n)
+	if n != 0 {
+		t.Fatalf("opt-out rows after START = %d, want 0", n)
 	}
 
 	// Unknown people and missing identities are refused, never guessed.
@@ -168,6 +190,24 @@ func TestStaffChat(t *testing.T) {
 	nsid := open("")
 	if res := call(nsid, "", "list_parties", `{}`); !res.IsError || !strings.Contains(text(res), "STAFF_NOT_IDENTIFIED") {
 		t.Fatalf("no identity: %s", text(res))
+	}
+
+	// Store turns chat access off: a clear message instead of "not linked".
+	row := models.PageFeatureSettings{ID: uuid.New(), StoreID: f.owner.StoreID, PagesJSON: `{"/settings/chat-access":false}`}
+	if err := utils.DB.AutoMigrate(&models.PageFeatureSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := utils.DB.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Same number written differently: skips the cached 15-minute token.
+	const fresh = "phone:919999900000"
+	fsid := open(fresh)
+	if res := call(fsid, fresh, "list_parties", `{}`); !res.IsError || !strings.Contains(text(res), "CHAT_ACCESS_DISABLED") {
+		t.Fatalf("disabled list_parties: %s", text(res))
+	}
+	if res := call(fsid, fresh, "my_chat_access", `{}`); !strings.Contains(text(res), `"enabled": false`) {
+		t.Fatalf("disabled my_chat_access: %s", text(res))
 	}
 
 	if res := call(sid, who, "unlink_my_chat", `{}`); res.IsError || !strings.Contains(text(res), `"unlinked": true`) {

@@ -112,6 +112,11 @@ func GetStockBalance(c *gin.Context) {
 	}
 	balanceMap := make(map[balanceKey]*StockBalance)
 	for _, stock := range stocks {
+		// Skip stock rows whose product was deleted (soft-deleted products are
+		// absent from productMap); they would otherwise render as blank rows.
+		if _, ok := productMap[stock.ProductID]; !ok {
+			continue
+		}
 		key := balanceKey{ProductID: stock.ProductID, OutletID: stock.OutletID}
 		lineValue := stock.Quantity * stock.AverageCost
 		if existing, ok := balanceMap[key]; ok {
@@ -759,6 +764,7 @@ func createPendingPurchaseStockEntriesTx(tx *gorm.DB, userID uuid.UUID, bill *mo
 			return err
 		}
 		updateInventoryStock(userID, *item.ProductID, warehouseID, "purchase", item.Quantity, item.UnitPrice, item.BatchNo, item.MfgDate, item.ExpDate, tx)
+		setBatchSalePrice(tx, userID, *item.ProductID, warehouseID, item.BatchNo, item.SalePrice, item.MRP)
 		created++
 	}
 
@@ -1068,6 +1074,74 @@ func updateInventoryStock(userID, productID, outletID uuid.UUID, entryType strin
 	} else {
 		fmt.Printf("[DEBUG] updateInventoryStock - Stock updated successfully: Batch=%q Quantity=%f, Available=%f\n", batchNo, stock.Quantity, stock.AvailableQty)
 	}
+}
+
+// setBatchSalePrice stamps a batch's own selling price / MRP on its stock row so
+// a sale can bill the batch at that price. Only named batches with a positive
+// price are stamped; the latest purchase of a batch wins.
+func setBatchSalePrice(db *gorm.DB, userID, productID, outletID uuid.UUID, batchNo string, salePrice, mrp float64) {
+	batchNo = strings.TrimSpace(batchNo)
+	if batchNo == "" || (salePrice <= 0 && mrp <= 0) {
+		return
+	}
+	if db == nil {
+		db = utils.DB
+	}
+	updates := map[string]interface{}{}
+	if salePrice > 0 {
+		updates["sale_price"] = salePrice
+	}
+	if mrp > 0 {
+		updates["mrp"] = mrp
+	}
+	if err := db.Model(&models.InventoryStock{}).
+		Where("user_id = ? AND product_id = ? AND outlet_id = ? AND batch_no = ?", userID, productID, outletID, batchNo).
+		Updates(updates).Error; err != nil {
+		fmt.Printf("[DEBUG] setBatchSalePrice - update error: %v\n", err)
+	}
+}
+
+// batchPurchasePriceKey identifies a product batch across outlets.
+type batchPurchasePriceKey struct {
+	ProductID uuid.UUID
+	BatchNo   string
+}
+
+// latestBatchPurchasePrices returns, per product+batch, the sale price and MRP
+// from the most recent non-cancelled purchase bill line that carried one. Used
+// to price batches whose stock row predates batch pricing (or came in through
+// an approval path that doesn't stamp it).
+func latestBatchPurchasePrices(userID uuid.UUID, productIDs []uuid.UUID) map[batchPurchasePriceKey][2]float64 {
+	out := make(map[batchPurchasePriceKey][2]float64)
+	if len(productIDs) == 0 {
+		return out
+	}
+	var rows []struct {
+		ProductID uuid.UUID
+		BatchNo   string
+		SalePrice float64
+		MRP       float64
+	}
+	utils.DB.Table("purchase_bill_items AS pbi").
+		Select("pbi.product_id, pbi.batch_no, pbi.sale_price, pbi.mrp").
+		Joins("JOIN purchase_bills pb ON pb.id = pbi.bill_id").
+		Where("pb.user_id = ? AND pb.deleted_at IS NULL AND pb.status <> ?", userID, "cancelled").
+		Where("pbi.product_id IN ? AND TRIM(COALESCE(pbi.batch_no, '')) <> '' AND (pbi.sale_price > 0 OR pbi.mrp > 0)", productIDs).
+		Order("pb.bill_date ASC, pb.created_at ASC").
+		Scan(&rows)
+	// Ascending order: later bills overwrite earlier ones.
+	for _, r := range rows {
+		k := batchPurchasePriceKey{ProductID: r.ProductID, BatchNo: strings.TrimSpace(r.BatchNo)}
+		prev := out[k]
+		if r.SalePrice > 0 {
+			prev[0] = r.SalePrice
+		}
+		if r.MRP > 0 {
+			prev[1] = r.MRP
+		}
+		out[k] = prev
+	}
+	return out
 }
 
 // pickFEFOBatch finds the earliest-expiring batch with enough available qty.
@@ -1575,12 +1649,33 @@ func GetInventoryStocks(c *gin.Context) {
 	if availableOnly {
 		query = query.Where("available_qty > 0")
 	}
-	if expiringWithinDays != "" {
-		var days int
-		if _, err := fmt.Sscanf(expiringWithinDays, "%d", &days); err == nil && days >= 0 {
-			cutoff := time.Now().AddDate(0, 0, days)
-			query = query.Where("exp_date IS NOT NULL AND exp_date <= ?", cutoff)
+	// Expiry dates are stored as calendar dates at midnight UTC, so compare
+	// against the business's current calendar date expressed the same way.
+	// A batch is usable through its expiry date and expired from the next day.
+	nowLocal, _ := NowInUserTimezone(userID)
+	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)
+	switch c.Query("expiry_status") {
+	case "expired":
+		query = query.Where("exp_date IS NOT NULL AND exp_date < ?", today)
+	case "expiring":
+		days := 30
+		if expiringWithinDays != "" {
+			if n, err := strconv.Atoi(expiringWithinDays); err == nil && n >= 0 {
+				days = n
+			}
 		}
+		query = query.Where("exp_date IS NOT NULL AND exp_date >= ? AND exp_date <= ?", today, today.AddDate(0, 0, days))
+	default:
+		if expiringWithinDays != "" {
+			var days int
+			if _, err := fmt.Sscanf(expiringWithinDays, "%d", &days); err == nil && days >= 0 {
+				cutoff := time.Now().AddDate(0, 0, days)
+				query = query.Where("exp_date IS NOT NULL AND exp_date <= ?", cutoff)
+			}
+		}
+	}
+	if c.Query("in_stock") == "true" || c.Query("in_stock") == "1" {
+		query = query.Where("quantity > 0")
 	}
 	if search := strings.TrimSpace(c.Query("search")); search != "" {
 		like := "%" + strings.ToLower(search) + "%"
@@ -1652,6 +1747,31 @@ func GetInventoryStocks(c *gin.Context) {
 		}
 	}
 
+	// Batches without a stamped price take it from their latest purchase line.
+	var unpricedProductIDs []uuid.UUID
+	seenUnpriced := make(map[uuid.UUID]bool)
+	for _, stock := range stocks {
+		if strings.TrimSpace(stock.BatchNo) != "" && (stock.SalePrice <= 0 || stock.MRP <= 0) && !seenUnpriced[stock.ProductID] {
+			seenUnpriced[stock.ProductID] = true
+			unpricedProductIDs = append(unpricedProductIDs, stock.ProductID)
+		}
+	}
+	if len(unpricedProductIDs) > 0 {
+		batchPrices := latestBatchPurchasePrices(userID, unpricedProductIDs)
+		for i := range stocks {
+			p, ok := batchPrices[batchPurchasePriceKey{ProductID: stocks[i].ProductID, BatchNo: strings.TrimSpace(stocks[i].BatchNo)}]
+			if !ok {
+				continue
+			}
+			if stocks[i].SalePrice <= 0 {
+				stocks[i].SalePrice = p[0]
+			}
+			if stocks[i].MRP <= 0 {
+				stocks[i].MRP = p[1]
+			}
+		}
+	}
+
 	// Fetch outlet names
 	var outletIDs []uuid.UUID
 	for _, stock := range stocks {
@@ -1682,12 +1802,33 @@ func GetInventoryStocks(c *gin.Context) {
 	}
 
 	if paginated {
-		c.JSON(http.StatusOK, gin.H{
+		resp := gin.H{
 			"data":     stocksWithOutlet,
 			"total":    total,
 			"page":     page,
 			"per_page": perPage,
-		})
+		}
+		if c.Query("include_summary") == "true" {
+			var agg struct {
+				TotalQty   float64
+				TotalValue float64
+				Products   int64
+			}
+			utils.DB.Model(&models.InventoryStock{}).
+				Select("COALESCE(SUM(quantity), 0) AS total_qty, COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END * average_cost), 0) AS total_value, COUNT(DISTINCT product_id) AS products").
+				Where("id IN (?)", query.Session(&gorm.Session{}).Select("inventory_stocks.id")).
+				Scan(&agg)
+			summary := gin.H{
+				"batches":   total,
+				"products":  agg.Products,
+				"total_qty": agg.TotalQty,
+			}
+			if utils.Can(c, "products.cost_price") {
+				summary["total_value"] = agg.TotalValue
+			}
+			resp["summary"] = summary
+		}
+		c.JSON(http.StatusOK, resp)
 		return
 	}
 	c.JSON(http.StatusOK, stocksWithOutlet)

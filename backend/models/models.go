@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"truerp/pii"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -145,28 +147,31 @@ type User struct {
 
 // Store is a multi-tenant business unit. Operational data is scoped to OwnerUserID.
 type Store struct {
-	ID            uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
-	Name          string    `json:"name" gorm:"not null"`
-	Code          string    `json:"code" gorm:"uniqueIndex;not null"`
-	Description   string    `json:"description"`
-	Address       string    `json:"address"`
-	City          string    `json:"city"`
-	State         string    `json:"state"`
-	Pincode       string    `json:"pincode"`
-	Phone         string    `json:"phone"`
-	Email         string    `json:"email"`
-	GSTIN         string    `json:"gstin"`
-	PAN           string    `json:"pan"`
-	StateCode     string    `json:"state_code"`
-	BankName      string    `json:"bank_name"`
-	AccountNumber string    `json:"account_number"`
-	IFSCCode      string    `json:"ifsc_code"`
-	UPIID         string    `json:"upi_id"`
-	OwnerUserID   uuid.UUID `json:"owner_user_id" gorm:"type:uuid;not null;uniqueIndex"`
-	IsActive      bool      `json:"is_active" gorm:"default:true"`
+	ID            uuid.UUID  `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	Name          string     `json:"name" gorm:"not null"`
+	Code          string     `json:"code" gorm:"uniqueIndex;not null"`
+	Description   string     `json:"description"`
+	Address       string     `json:"address"`
+	City          string     `json:"city"`
+	State         string     `json:"state"`
+	Pincode       string     `json:"pincode"`
+	Phone         string     `json:"phone"`
+	Email         string     `json:"email"`
+	GSTIN         string     `json:"gstin"`
+	PAN           pii.String `json:"pan"`
+	StateCode     string     `json:"state_code"`
+	BankName      pii.String `json:"bank_name"`
+	AccountNumber pii.String `json:"account_number"`
+	IFSCCode      pii.String `json:"ifsc_code"`
+	UPIID         pii.String `json:"upi_id"`
+	OwnerUserID   uuid.UUID  `json:"owner_user_id" gorm:"type:uuid;not null;uniqueIndex"`
+	IsActive      bool       `json:"is_active" gorm:"default:true"`
 	// When set by a super admin, desktop clients for this store automatically
 	// download and install available app updates without prompting.
 	ForceUpdate bool `json:"force_update" gorm:"default:false"`
+	// AdminRoleManagement: people with the built-in Admin role may manage
+	// roles and permissions in this store (roles.manage). Set by super admins.
+	AdminRoleManagement bool `json:"admin_role_management" gorm:"default:false"`
 	// Last Tauri desktop app version reported by this store's clients.
 	AppVersion       string         `json:"app_version"`
 	AppVersionSeenAt *time.Time     `json:"app_version_seen_at"`
@@ -187,25 +192,25 @@ type UserStore struct {
 }
 
 type Business struct {
-	ID              uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
-	UserID          uuid.UUID `json:"user_id" gorm:"type:uuid;not null;uniqueIndex"`
-	Name            string    `json:"name" gorm:"not null"`
-	GSTIN           string    `json:"gstin"`
-	PAN             string    `json:"pan"`
-	Address         string    `json:"address"`
-	City            string    `json:"city"`
-	State           string    `json:"state"`
-	Pincode         string    `json:"pincode"`
-	Phone           string    `json:"phone"`
-	Email           string    `json:"email"`
-	LogoURL         string    `json:"logo_url"`
-	LogoAspectRatio string    `json:"logo_aspect_ratio" gorm:"default:'square'"`
-	SignatureURL    string    `json:"signature_url"`
-	StateCode       string    `json:"state_code"`
-	BankName        string    `json:"bank_name"`
-	AccountNumber   string    `json:"account_number"`
-	IFSCCode        string    `json:"ifsc_code"`
-	UPIID           string    `json:"upi_id"`
+	ID              uuid.UUID  `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID          uuid.UUID  `json:"user_id" gorm:"type:uuid;not null;uniqueIndex"`
+	Name            string     `json:"name" gorm:"not null"`
+	GSTIN           string     `json:"gstin"`
+	PAN             pii.String `json:"pan"`
+	Address         string     `json:"address"`
+	City            string     `json:"city"`
+	State           string     `json:"state"`
+	Pincode         string     `json:"pincode"`
+	Phone           string     `json:"phone"`
+	Email           string     `json:"email"`
+	LogoURL         string     `json:"logo_url"`
+	LogoAspectRatio string     `json:"logo_aspect_ratio" gorm:"default:'square'"`
+	SignatureURL    string     `json:"signature_url"`
+	StateCode       string     `json:"state_code"`
+	BankName        pii.String `json:"bank_name"`
+	AccountNumber   pii.String `json:"account_number"`
+	IFSCCode        pii.String `json:"ifsc_code"`
+	UPIID           pii.String `json:"upi_id"`
 	// Label printing settings
 	LabelPaperSize    string  `json:"label_paper_size" gorm:"default:'A4'"`
 	LabelSheetPreset  string  `json:"label_sheet_preset" gorm:"default:'48.5x25.4'"`
@@ -536,6 +541,10 @@ type DailyReport struct {
 	AccountsPayable DailyReportMetric `json:"accounts_payable"`
 	// AccountsPayableTotal is overall outstanding AP across all open purchase bills.
 	AccountsPayableTotal float64 `json:"accounts_payable_total"`
+	// BalanceToCollect is the unpaid balance (total − amount paid) still
+	// outstanding on sales invoices dated in this period; Count is the number
+	// of those invoices with a balance due.
+	BalanceToCollect DailyReportMetric `json:"balance_to_collect"`
 	GSTCollected         float64 `json:"gst_collected"`
 	NetCashFlow          float64 `json:"net_cash_flow"`
 	// DailyProfit = net sales − operating expenses (accrual, not cash flow).
@@ -607,7 +616,8 @@ type ProfitLossReport struct {
 	OtherIncome DailyReportMetric `json:"other_income"`
 	// IndirectExpenses is net debits to expense GL accounts other than
 	// Purchases, excluding postings already covered by the Expense module
-	// and payroll (which create Expense records).
+	// and payroll (which create Expense records), and unlinked cash & bank
+	// transactions.
 	IndirectExpenses DailyReportMetric `json:"indirect_expenses"`
 	// Expenses is the Expense module total recorded in the period.
 	Expenses DailyReportMetric `json:"expenses"`
@@ -858,7 +868,7 @@ type StockEntry struct {
 	ProductID      *uuid.UUID     `json:"product_id" gorm:"type:uuid;index"` // Optional link to product
 	Product        Product        `json:"product,omitempty" gorm:"foreignKey:ProductID"`
 	OutletID       uuid.UUID      `json:"outlet_id" gorm:"type:uuid"`
-	EntryType      string         `json:"entry_type" gorm:"not null"` // purchase, sale, adjustment, transfer, opening
+	EntryType      string         `json:"entry_type" gorm:"not null"` // purchase, sale, adjustment, transfer, opening, consumption
 	Quantity       float64        `json:"quantity" gorm:"default:0"`
 	BalanceQty     float64        `json:"balance_qty" gorm:"default:0"`
 	CostPrice      float64        `json:"cost_price" gorm:"default:0"`
@@ -869,6 +879,7 @@ type StockEntry struct {
 	ReferenceID    uuid.UUID      `json:"reference_id" gorm:"type:uuid"` // invoice_id, po_id, etc.
 	ReferenceType  string         `json:"reference_type"`                // invoice, purchase_order, etc.
 	Notes          string         `json:"notes"`
+	Purpose        string         `json:"purpose,omitempty"`             // why stock was consumed (consumption entries)
 	ApprovalStatus string         `json:"approval_status" gorm:"default:'approved';index"` // pending, approved, rejected
 	ApprovedBy     *uuid.UUID     `json:"approved_by,omitempty" gorm:"type:uuid"`
 	ApprovedAt     *time.Time     `json:"approved_at,omitempty"`
@@ -892,7 +903,12 @@ type InventoryStock struct {
 	ReservedQty     float64    `json:"reserved_qty" gorm:"default:0"`     // Reserved for orders
 	AvailableQty    float64    `json:"available_qty" gorm:"default:0"`    // Quantity - Reserved
 	AverageCost     float64    `json:"average_cost" gorm:"default:0"`     // Weighted average cost
-	LastUpdated     time.Time  `json:"last_updated"`
+	// SalePrice / MRP are the batch's own selling price and MRP, taken from the
+	// purchase line that brought the batch in. 0 means "not set": billing then
+	// falls back to the product's sale price. Same tax basis as Product.SalePrice.
+	SalePrice   float64   `json:"sale_price" gorm:"default:0"`
+	MRP         float64   `json:"mrp" gorm:"default:0"`
+	LastUpdated time.Time `json:"last_updated"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
@@ -1091,11 +1107,16 @@ type PurchaseBill struct {
 	// ClientBillID is a frontend-generated UUID that makes bill creation
 	// idempotent: a retry with the same value returns the already-saved bill
 	// instead of creating a duplicate. Mirrors Invoice.ClientSaleID.
-	ClientBillID      *uuid.UUID `json:"client_bill_id,omitempty" gorm:"type:uuid;index;uniqueIndex:idx_purchase_bill_user_client_bill"`
-	BillNumber        string     `json:"bill_number" gorm:"not null;index"`
-	BillDate          time.Time  `json:"bill_date" gorm:"not null;index:idx_purchase_bills_user_date,priority:2"`
-	DueDate           *time.Time `json:"due_date,omitempty"`
-	Status            string     `json:"status" gorm:"default:'unpaid';index:idx_purchase_bills_user_status,priority:2"` // unpaid, paid, partial
+	ClientBillID *uuid.UUID `json:"client_bill_id,omitempty" gorm:"type:uuid;index;uniqueIndex:idx_purchase_bill_user_client_bill"`
+	BillNumber   string     `json:"bill_number" gorm:"not null;index"`
+	BillDate     time.Time  `json:"bill_date" gorm:"not null;index:idx_purchase_bills_user_date,priority:2"`
+	DueDate      *time.Time `json:"due_date,omitempty"`
+	Status       string     `json:"status" gorm:"default:'unpaid';index:idx_purchase_bills_user_status,priority:2"` // draft, unpaid, partial, paid, cancelled
+	// Cancellation stamp: a cancelled bill stays on record but no longer
+	// counts toward stock, payables, cash/bank or reports.
+	CancelReason      string     `json:"cancel_reason"`
+	CancelledAt       *time.Time `json:"cancelled_at,omitempty"`
+	CancelledBy       string     `json:"cancelled_by"`
 	WarehouseID       *uuid.UUID `json:"warehouse_id,omitempty" gorm:"type:uuid;index"`
 	StockStatus       string     `json:"stock_status" gorm:"default:'none'"` // none, pending, approved, rejected, partial
 	SubTotal          float64    `json:"sub_total" gorm:"default:0"`
@@ -1622,8 +1643,11 @@ type PaymentMethodAccountMap struct {
 }
 
 type Staff struct {
-	ID            uuid.UUID      `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
-	UserID        uuid.UUID      `json:"user_id" gorm:"type:uuid;not null;index"`
+	ID     uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID uuid.UUID `json:"user_id" gorm:"type:uuid;not null;index;uniqueIndex:idx_staff_login,priority:1"`
+	// LoginUserID is the account this person signs in with. It opens their own
+	// attendance and pay under My Work; an account has one record per store.
+	LoginUserID   *uuid.UUID     `json:"login_user_id,omitempty" gorm:"type:uuid;uniqueIndex:idx_staff_login,priority:2,where:login_user_id IS NOT NULL AND deleted_at IS NULL"`
 	Name          string         `json:"name" gorm:"not null"`
 	Phone         string         `json:"phone"`
 	Email         string         `json:"email"`
@@ -1634,10 +1658,10 @@ type Staff struct {
 	Salary        float64        `json:"salary" gorm:"default:0"`
 	SalaryType    string         `json:"salary_type" gorm:"default:'monthly'"` // monthly, daily, hourly
 	BankName      string         `json:"bank_name"`
-	AccountNumber string         `json:"account_number"`
-	IFSCCode      string         `json:"ifsc_code"`
-	AadharNumber  string         `json:"aadhar_number"`
-	PANNumber     string         `json:"pan_number"`
+	AccountNumber pii.String     `json:"account_number"`
+	IFSCCode      pii.String     `json:"ifsc_code"`
+	AadharNumber  pii.String     `json:"aadhar_number"`
+	PANNumber     pii.String     `json:"pan_number"`
 	IsActive      bool           `json:"is_active" gorm:"default:true"`
 	Notes         string         `json:"notes"`
 	CreatedAt     time.Time      `json:"created_at"`
@@ -1784,6 +1808,28 @@ type StaffAdvancePayment struct {
 	CreatedAt             time.Time      `json:"created_at"`
 	UpdatedAt             time.Time      `json:"updated_at"`
 	DeletedAt             gorm.DeletedAt `json:"deleted_at,omitempty" gorm:"index"`
+}
+
+// StaffAdvanceRequest is a staff member asking for a salary advance. Approving
+// it creates the StaffAdvancePayment that pays it out.
+type StaffAdvanceRequest struct {
+	ID             uuid.UUID            `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID         uuid.UUID            `json:"user_id" gorm:"type:uuid;not null;index"`
+	StaffID        uuid.UUID            `json:"staff_id" gorm:"type:uuid;not null;index"`
+	Staff          Staff                `json:"staff,omitempty" gorm:"foreignKey:StaffID"`
+	Amount         float64              `json:"amount" gorm:"not null"`
+	Reason         string               `json:"reason"`
+	Status         string               `json:"status" gorm:"not null;default:'pending';index"` // pending, approved, rejected, withdrawn
+	ApprovedAmount float64              `json:"approved_amount" gorm:"default:0"`
+	ReviewNote     string               `json:"review_note"`
+	ReviewedByID   *uuid.UUID           `json:"reviewed_by_id,omitempty" gorm:"type:uuid"`
+	ReviewedByName string               `json:"reviewed_by_name"`
+	ReviewedAt     *time.Time           `json:"reviewed_at,omitempty"`
+	AdvanceID      *uuid.UUID           `json:"advance_id,omitempty" gorm:"type:uuid;index"`
+	Advance        *StaffAdvancePayment `json:"advance,omitempty" gorm:"foreignKey:AdvanceID"`
+	CreatedAt      time.Time            `json:"created_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
+	DeletedAt      gorm.DeletedAt       `json:"deleted_at,omitempty" gorm:"index"`
 }
 
 // StaffExtraAmount is an extra amount tracked against a staff member beyond
@@ -2488,8 +2534,12 @@ type Permission struct {
 	Label       string    `json:"label"`                    // short human-readable name, e.g. "Create sales invoices"
 	Description string    `json:"description"`
 	SortOrder   int       `json:"sort_order" gorm:"default:0"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// SuperAdminOnly: only super admins may add this permission to a role or
+	// take it away. NULL until SeedPermissions fills in the catalog default;
+	// read it through utils.IsSuperAdminOnly.
+	SuperAdminOnly *bool     `json:"-" gorm:"column:super_admin_only"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type UserRole struct {
@@ -3379,11 +3429,23 @@ type WhatsAppInvoiceSettings struct {
 	CountryCode   string `json:"country_code" gorm:"default:'91'"`
 	SendForPOS    bool   `json:"send_for_pos" gorm:"default:true"`
 	SendForNonPOS bool   `json:"send_for_non_pos" gorm:"default:true"`
+	// NotifyOwnerOnInvoice sends a copy of every sale's invoice message (POS
+	// and sales invoices) to OwnerPhones, independent of Enabled (the
+	// customer send). Uses the same approved template.
+	NotifyOwnerOnInvoice bool `json:"notify_owner_on_invoice" gorm:"default:false"`
+	// OwnerPhones are the WhatsApp numbers that receive invoice copies,
+	// comma separated, stored normalised (country code + number).
+	OwnerPhones string `json:"owner_phones" gorm:"type:text"`
 	// PDFLinkTTLMinutes is how long the signed invoice PDF link stays valid.
 	// Editable by super admins only. 0 = default (60).
 	PDFLinkTTLMinutes int `json:"pdf_link_ttl_minutes" gorm:"default:60"`
 
 	EncryptedAPIKey string `json:"-" gorm:"column:api_key"`
+
+	// InboundToken is the secret in this store's inbound WhatsApp webhook URL
+	// (/api/v1/public/whatsapp-webhook/<token>) and its Meta verify token.
+	// Replies such as STOP arrive there. Generated on first use.
+	InboundToken string `json:"-" gorm:"index"`
 
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
@@ -3398,7 +3460,7 @@ type WhatsAppInvoiceLog struct {
 	InvoiceNumber string    `json:"invoice_number"`
 	PartyName     string    `json:"party_name"`
 	Phone         string    `json:"phone"`
-	Trigger       string    `json:"trigger"` // auto, manual, test
+	Trigger       string    `json:"trigger"` // auto, manual, test, copy (owner copy of a sale)
 	Status        string    `json:"status"`  // sent, failed, skipped
 	RequestID     string    `json:"request_id"`
 	Error         string    `json:"error" gorm:"type:text"`
@@ -3453,6 +3515,39 @@ type TelegramMessageLog struct {
 	Status    string     `json:"status"`  // sent, failed, skipped
 	Error     string     `json:"error" gorm:"type:text"`
 	CreatedAt time.Time  `json:"created_at" gorm:"index"`
+}
+
+// WebhookLog records one inbound webhook request (WhatsApp replies today) for
+// the Developer Settings webhook monitor. Headers and body carry customer
+// phone numbers and message text, so they are stored encrypted; secrets in
+// the URL (the store's inbound token) are masked before saving.
+type WebhookLog struct {
+	ID uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	// UserID is the store scope the webhook resolved to; nil when the token
+	// in the URL matched no store.
+	UserID      *uuid.UUID `json:"user_id,omitempty" gorm:"type:uuid;index"`
+	Source      string     `json:"source" gorm:"index"` // whatsapp
+	Provider    string     `json:"provider"`            // whatsapp_cloud, fast2sms, twilio
+	Method      string     `json:"method"`
+	Path        string     `json:"path"`  // token masked
+	Query       string     `json:"query"` // secrets masked
+	ContentType string     `json:"content_type"`
+	RemoteIP    string     `json:"remote_ip"`
+	UserAgent   string     `json:"user_agent"`
+	Headers     pii.String `json:"headers,omitempty" gorm:"type:text"` // JSON object, credentials redacted
+	Body        pii.String `json:"body,omitempty" gorm:"type:text"`    // first 64 KiB
+	BodySize    int        `json:"body_size"`
+	// BodyTruncated is set when Body holds only the start of the request.
+	BodyTruncated bool   `json:"body_truncated"`
+	StatusCode    int    `json:"status_code" gorm:"index"`
+	Response      string `json:"response" gorm:"type:text"` // first 2 KiB
+	DurationMs    int64  `json:"duration_ms"`
+	// Outcome is what the handler did: verified, opt_out, opt_in, ignored,
+	// unknown_token, rejected, error…; Summary says it in a sentence.
+	Outcome   string    `json:"outcome" gorm:"index"`
+	Summary   string    `json:"summary"`
+	Error     string    `json:"error" gorm:"type:text"`
+	CreatedAt time.Time `json:"created_at" gorm:"index"`
 }
 
 // PartyStatementSettings configures sending a party's balance summary with
@@ -3525,7 +3620,7 @@ type PartyStatementExclusion struct {
 }
 
 // PartyStatementSchedule sends party balance statements automatically: once
-// at a date, or daily / weekly / monthly at SendTime in the store's timezone.
+// at a date, or daily / weekly / monthly at SendTime in Timezone (default: the store's).
 // The statement period is a preset resolved relative to each run (e.g.
 // previous_month on the 1st). Recipients are fixed PartyIDs or, when empty,
 // every party matching the filters at run time.
@@ -3540,7 +3635,8 @@ type PartyStatementSchedule struct {
 	RunDate    string `json:"run_date"`                         // once: YYYY-MM-DD
 	Weekday    int    `json:"weekday"`                          // weekly: 0=Sunday … 6=Saturday
 	DayOfMonth int    `json:"day_of_month"`                     // monthly: 1–28, 0 = last day
-	SendTime   string `json:"send_time" gorm:"default:'10:00'"` // HH:MM (24h, store timezone)
+	SendTime   string `json:"send_time" gorm:"default:'10:00'"` // HH:MM (24h, in Timezone)
+	Timezone   string `json:"timezone" gorm:"default:''"`       // IANA name; empty = store timezone
 
 	Period     string `json:"period"`      // statement period preset, or custom (once only)
 	PeriodDays int    `json:"period_days"` // N for last_n_days

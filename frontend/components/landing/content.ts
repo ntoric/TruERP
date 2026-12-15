@@ -35,11 +35,15 @@ import {
   Wrench,
 } from 'lucide-react'
 
+// Pricing is hidden from the public landing page. Flip to true to restore the
+// section and its nav/footer links.
+export const SHOW_PRICING = false
+
 export const NAV = [
   { href: '#features', label: 'Features' },
   { href: '#product', label: 'Product tour' },
   { href: '#industries', label: 'Industries' },
-  { href: '#pricing', label: 'Pricing' },
+  ...(SHOW_PRICING ? [{ href: '#pricing', label: 'Pricing' }] : []),
   { href: '#faq', label: 'FAQ' },
 ]
 
@@ -172,6 +176,20 @@ export const SUPPORT = {
   phone: '', // e.g. '+91 98xxx xxxxx'
   whatsapp: '', // digits only with country code, e.g. '9198xxxxxxxx'
   email: '', // e.g. 'support@truerp.co.in'
+}
+
+/*
+ * The legal entity behind TruERP, shown on /contact and in the policy pages.
+ * Payment gateways (Cashfree) check these against the merchant account.
+ * TODO: fill in the registered address — empty values are hidden.
+ */
+export const BUSINESS = {
+  legalName: 'Gooseroot',
+  product: 'TruERP',
+  website: 'https://truerp.co.in',
+  address: '', // e.g. 'No. 12, MG Road, Bengaluru, Karnataka 560001, India'
+  hours: 'Monday to Saturday, 10:00 AM – 7:00 PM IST',
+  lastUpdated: '13 December 2026',
 }
 
 export const SUPPORT_CHANNELS = [

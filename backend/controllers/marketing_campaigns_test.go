@@ -29,7 +29,8 @@ func setupMarketingTestDB(t *testing.T) *gorm.DB {
 		&models.Business{}, &models.Store{}, &models.User{}, &models.Party{},
 		&models.WhatsAppInvoiceSettings{}, &models.TelegramSettings{}, &models.TelegramMessageLog{},
 		&models.DeveloperSettings{}, &models.MarketingCampaign{}, &models.MarketingCampaignDelivery{},
-		&models.PageFeatureSettings{},
+		&models.MarketingOptOut{}, &models.PageFeatureSettings{},
+		&models.MarketingAudienceGroup{}, &models.MarketingAudienceMember{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

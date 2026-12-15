@@ -373,7 +373,7 @@ func GetPurchaseBills(c *gin.Context) {
 	// with a positive balance (derived from total - paid in case balance_due
 	// is stale on older rows).
 	if payable := c.Query("payable"); payable == "true" || payable == "1" {
-		query = query.Where("status <> ?", "paid").
+		query = query.Where("status NOT IN ?", []string{"paid", "draft", "cancelled"}).
 			Where("(balance_due > 0 OR total_amount - COALESCE(paid_amount, 0) > 0)")
 	}
 	if fromDate := c.Query("from_date"); fromDate != "" {
@@ -499,6 +499,13 @@ func CreatePurchaseBill(c *gin.Context) {
 		} `json:"items" binding:"required,min=1"`
 	}
 
+	// Keep the raw body: an idempotent hit on a draft replays it as an update.
+	rawBody, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -515,6 +522,16 @@ func CreatePurchaseBill(c *gin.Context) {
 	}
 	if input.ClientBillID != nil && *input.ClientBillID != uuid.Nil {
 		if existing, ok := findPurchaseBillByClientBillID(userID, *input.ClientBillID); ok {
+			// The match is the form's own autosaved draft (its POST landed
+			// but the client never learned the id, e.g. a timed-out
+			// response). Returning it as-is would report success while the
+			// bill stays a draft with no payment — apply this save to it.
+			if existing.Status == "draft" {
+				c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
+				c.Params = append(c.Params, gin.Param{Key: "id", Value: existing.ID.String()})
+				UpdatePurchaseBill(c)
+				return
+			}
 			attachPurchaseBillPaymentSplits(utils.DB, existing)
 			c.JSON(http.StatusOK, existing)
 			return
@@ -534,6 +551,10 @@ func CreatePurchaseBill(c *gin.Context) {
 	status := input.Status
 	if status == "" {
 		status = "unpaid"
+	}
+	if status == "cancelled" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A new purchase bill cannot be created as cancelled"})
+		return
 	}
 
 	// Draft bills may omit batch numbers so line items can be autosaved while editing.
@@ -884,6 +905,10 @@ func UpdatePurchaseBill(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Bill not found"})
 		return
 	}
+	if bill.Status == "cancelled" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A cancelled purchase bill cannot be edited"})
+		return
+	}
 	// Rebuild the tender breakdown from linked payment outs (falling back to
 	// the stored splits) so a missing payment_splits in the update body keeps
 	// the existing methods and the mark-as-paid shortcut replays them.
@@ -931,6 +956,13 @@ func UpdatePurchaseBill(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Cancelling has its own endpoint that reverses stock, payments and the
+	// payable; a plain edit must not flip the status behind its back.
+	if input.Status == "cancelled" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Use the cancel action to cancel a purchase bill"})
 		return
 	}
 
@@ -1167,7 +1199,11 @@ func UpdatePurchaseBill(c *gin.Context) {
 		}
 
 		// Reverse all existing linked payment outs using the previous bill state,
-		// then create a single fresh payment out for the new paid amount (if > 0).
+		// then create fresh payment outs for the new paid amount (if > 0).
+		// A draft moves no money — like CreatePurchaseBill, it only keeps the
+		// chosen splits on the bill until it is saved for real. Without this,
+		// every draft autosave paid the bill from the form's default tender
+		// (Cash) and the chosen bank was only hit on the final save.
 		reversalBill := models.PurchaseBill{
 			ID:         bill.ID,
 			PartyID:    previousPartyID,
@@ -1176,7 +1212,7 @@ func UpdatePurchaseBill(c *gin.Context) {
 		if err := reverseLinkedPurchasePaymentOuts(tx, userID, &reversalBill); err != nil {
 			return err
 		}
-		if bill.PaidAmount > 0 {
+		if bill.PaidAmount > 0 && bill.Status != "draft" {
 			notes := fmt.Sprintf("Auto-created from purchase bill %s (payment update)", bill.BillNumber)
 			if err := createLinkedPurchasePaymentOut(tx, userID, &bill, bill.PaidAmount, bill.BillDate, notes); err != nil {
 				return err
@@ -1293,8 +1329,9 @@ func DeletePurchaseBill(c *gin.Context) {
 			return err
 		}
 
-		// Restore the payable a non-draft bill had added to the party.
-		if bill.Status != "draft" {
+		// Restore the payable a non-draft bill had added to the party. A
+		// cancelled bill already gave it back when it was cancelled.
+		if bill.Status != "draft" && bill.Status != "cancelled" {
 			if err := adjustPartyBalance(tx, userID, bill.PartyID, bill.TotalAmount); err != nil {
 				return err
 			}
@@ -1320,10 +1357,11 @@ func GetPurchaseBillStats(c *gin.Context) {
 
 	// Fresh queries each time — reusing one GORM chain stacked status
 	// filters and under-counted paid/unpaid (especially partial bills).
-	// Exclude drafts from financial stats so incomplete invoices don't inflate totals.
-	qTotal := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status <> ?", userID, "draft")
-	qPaid := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status <> ?", userID, "draft")
-	qUnpaid := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status <> ?", userID, "draft")
+	// Exclude drafts and cancelled bills from financial stats so incomplete or
+	// voided bills don't inflate totals.
+	qTotal := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status NOT IN ?", userID, []string{"draft", "cancelled"})
+	qPaid := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status NOT IN ?", userID, []string{"draft", "cancelled"})
+	qUnpaid := utils.DB.Model(&models.PurchaseBill{}).Where("user_id = ? AND status NOT IN ?", userID, []string{"draft", "cancelled"})
 
 	if fromDate := c.Query("from_date"); fromDate != "" {
 		gte := utils.SQLDateGTE("bill_date")
@@ -2415,7 +2453,7 @@ func GetVendorRecentProducts(c *gin.Context) {
 	err := utils.DB.Table("purchase_bill_items AS pbi").
 		Select("pbi.product_id, pbi.description, pbi.item_code, pbi.hsn_code, pbi.unit, pbi.unit_price, pbi.quantity, pbi.tax_rate, pbi.discount, pbi.mrp, pbi.sale_price, pb.bill_date").
 		Joins("JOIN purchase_bills pb ON pb.id = pbi.bill_id").
-		Where("pb.user_id = ? AND pb.party_id = ?", userID, vendorID).
+		Where("pb.user_id = ? AND pb.party_id = ? AND pb.deleted_at IS NULL AND COALESCE(pb.status, '') <> ?", userID, vendorID, "cancelled").
 		Where("pbi.product_id IS NOT NULL OR pbi.description != ''").
 		Order("pb.bill_date DESC, pbi.created_at DESC").
 		Scan(&rows).Error

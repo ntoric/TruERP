@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import DashboardLayout from '@/components/layout/DashboardLayout'
@@ -25,6 +25,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Upload,
   Users,
   Wand2,
   X,
@@ -51,6 +52,7 @@ import {
   previewValues,
   ymd,
   renderPreview,
+  type AudienceGroupsResponse,
   type AudiencePreview,
   type CampaignForm,
   type ChannelsResponse,
@@ -136,6 +138,9 @@ function CampaignEditor() {
   const [meta, setMeta] = useState<ChannelsResponse | null>(null)
   const [parties, setParties] = useState<PartyLite[]>([])
   const [categories, setCategories] = useState<string[]>([])
+  const [audienceGroups, setAudienceGroups] = useState<AudienceGroupsResponse | null>(null)
+  // Where a saved rotating series continues: its groups and rotation index.
+  const [savedRotation, setSavedRotation] = useState<{ groups: string; index: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState<SendMode | null>(null)
   const [mode, setMode] = useState<SendMode>('now')
@@ -146,20 +151,50 @@ function CampaignEditor() {
   const [testChannel, setTestChannel] = useState<MarketingChannel | ''>('')
   const [testTo, setTestTo] = useState('')
   const [testing, setTesting] = useState(false)
+  const [bannerUploading, setBannerUploading] = useState(false)
+  const bannerInputRef = useRef<HTMLInputElement>(null)
   // Future dates of the campaign's occasion (for the yearly-on-occasion preview).
   const [occasionDates, setOccasionDates] = useState<string[]>([])
   const [templateChoice, setTemplateChoice] = useState('')
 
   const set = <K extends keyof CampaignForm>(key: K, value: CampaignForm[K]) => setForm((f) => ({ ...f, [key]: value }))
 
+  const uploadBanner = async (file: File | undefined) => {
+    if (!file) return
+    if (!/^image\/(jpeg|png|gif|webp)$/.test(file.type)) {
+      notifyError('Choose a JPG, PNG, GIF or WebP image.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      notifyError('Image is too large. The limit is 5 MB.')
+      return
+    }
+    setBannerUploading(true)
+    try {
+      const { image_url } = await marketingApi.uploadBanner(file)
+      set('image_url', image_url)
+      notifySuccess('Banner uploaded')
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : 'Failed to upload image')
+    } finally {
+      setBannerUploading(false)
+      if (bannerInputRef.current) bannerInputRef.current.value = ''
+    }
+  }
+
   // Initial load: channel status, parties (+ categories), the campaign being edited.
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        const [ch, partiesRes] = await Promise.all([marketingApi.channels(), apiFetch('/parties?page=1&per_page=0')])
+        const [ch, partiesRes, groups] = await Promise.all([
+          marketingApi.channels(),
+          apiFetch('/parties?page=1&per_page=0'),
+          marketingApi.audienceGroups().catch(() => null),
+        ])
         if (cancelled) return
         setMeta(ch)
+        setAudienceGroups(groups)
         if (partiesRes.ok) {
           const body = await partiesRes.json()
           setParties(body.parties ?? [])
@@ -173,7 +208,9 @@ function CampaignEditor() {
             router.replace('/marketing')
             return
           }
-          setForm(campaignToForm(camp))
+          const loaded = campaignToForm(camp)
+          setForm(loaded)
+          setSavedRotation({ groups: loaded.audience_group_ids.join(','), index: camp.rotation_index || 0 })
           if (camp.status === 'scheduled' && camp.scheduled_at) {
             setMode('schedule')
             setScheduleAt(localDateTimeValue(new Date(camp.scheduled_at)))
@@ -243,7 +280,8 @@ function CampaignEditor() {
     const runs: Date[] = []
     for (let n = 0; runs.length < 4 && n < 8; n++) {
       let d: Date | null = null
-      if (form.recurrence === 'weekly') d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7 * n, start.getHours(), start.getMinutes())
+      if (form.recurrence === 'daily') d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + n, start.getHours(), start.getMinutes())
+      else if (form.recurrence === 'weekly') d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7 * n, start.getHours(), start.getMinutes())
       else if (form.recurrence === 'monthly') d = addMonthsClamped(start, n)
       else if (form.recurrence === 'yearly') d = addMonthsClamped(start, 12 * n)
       else if (form.recurrence === 'yearly_occasion' && form.occasion_date) {
@@ -276,11 +314,12 @@ function CampaignEditor() {
     }))
 
   // Audience reach preview (debounced).
-  const audienceKey = `${form.audience_type}|${form.audience_category}|${form.audience_party_ids.join(',')}`
+  const audienceKey = `${form.audience_type}|${form.audience_category}|${form.audience_party_ids.join(',')}|${form.audience_group_ids.join(',')}|${form.skip_always_include}`
   useEffect(() => {
     if (loading) return
     if (form.audience_type === 'category' && !form.audience_category) return setPreview(null)
     if (form.audience_type === 'specific' && form.audience_party_ids.length === 0) return setPreview(null)
+    if (form.audience_type === 'groups' && form.audience_group_ids.length === 0) return setPreview(null)
     const t = setTimeout(async () => {
       try {
         setPreview(await marketingApi.preview({ ...form, name: form.name || 'preview', channels: [] }))
@@ -322,6 +361,28 @@ function CampaignEditor() {
 
   const toggleParty = (id: string, on: boolean) =>
     set('audience_party_ids', on ? [...form.audience_party_ids, id] : form.audience_party_ids.filter((x) => x !== id))
+
+  // Picked groups keep the batch list's order (the rotation order).
+  const toggleGroup = (id: string, on: boolean) => {
+    const all = audienceGroups?.groups ?? []
+    const next = on ? [...form.audience_group_ids, id] : form.audience_group_ids.filter((x) => x !== id)
+    set('audience_group_ids', all.filter((g) => next.includes(g.id)).map((g) => g.id))
+  }
+
+  const pickedGroups = useMemo(
+    () => (audienceGroups?.groups ?? []).filter((g) => form.audience_group_ids.includes(g.id)),
+    [audienceGroups, form.audience_group_ids],
+  )
+  const rotating = form.audience_type === 'groups' && form.rotate_groups && !!form.recurrence && pickedGroups.length > 0
+  /** The batch the n-th upcoming run of a rotating series goes to. */
+  const rotationGroupName = (n: number) => {
+    if (!rotating) return ''
+    const start = savedRotation && savedRotation.groups === form.audience_group_ids.join(',') ? savedRotation.index : 0
+    // The server rotates in the stored order of audience_group_ids.
+    const ordered = form.audience_group_ids.map((id) => pickedGroups.find((g) => g.id === id)).filter(Boolean)
+    return ordered[(start + n) % ordered.length]?.name ?? ''
+  }
+  const alwaysCount = audienceGroups?.always.member_count ?? 0
 
   const save = async (how: SendMode) => {
     setErrors([])
@@ -498,9 +559,50 @@ function CampaignEditor() {
                 <Input id="link" value={form.link} onChange={(e) => set('link', e.target.value)} placeholder="https://yourstore.in/offers" />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="image_url">Banner image URL (optional)</Label>
-                <Input id="image_url" value={form.image_url} onChange={(e) => set('image_url', e.target.value)} placeholder="https://…/banner.jpg" />
-                <p className="text-xs text-muted-foreground">Public https link. WhatsApp image header, Telegram photo, email banner.</p>
+                <Label htmlFor="image_url">Banner image (optional)</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="image_url"
+                    value={form.image_url}
+                    onChange={(e) => set('image_url', e.target.value)}
+                    placeholder="https://…/banner.jpg"
+                    className="min-w-0 flex-1"
+                  />
+                  <input
+                    ref={bannerInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    className="hidden"
+                    onChange={(e) => uploadBanner(e.target.files?.[0])}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => bannerInputRef.current?.click()}
+                    disabled={bannerUploading}
+                    className="shrink-0"
+                  >
+                    {bannerUploading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Upload className="mr-1.5 h-4 w-4" />}
+                    Upload
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Upload an image (max 5 MB) or paste a public https link. WhatsApp image header, Telegram photo, email banner.
+                </p>
+                {form.image_url && (
+                  <div className="relative mt-2 inline-block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={form.image_url} alt="Banner preview" className="max-h-32 rounded-md border object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => set('image_url', '')}
+                      className="absolute -right-2 -top-2 rounded-full border bg-background p-0.5 shadow-sm hover:bg-muted"
+                      aria-label="Remove banner"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -566,20 +668,88 @@ function CampaignEditor() {
                 </div>
               )}
 
+              {form.audience_type === 'groups' && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm text-muted-foreground">Pick the batches to send to. Batches never overlap.</span>
+                    <Link href="/marketing?tab=audience" className="text-xs font-medium text-primary hover:underline">
+                      Manage audience groups
+                    </Link>
+                  </div>
+                  {(audienceGroups?.groups.length ?? 0) === 0 ? (
+                    <p className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">
+                      No batches yet. Create them under Marketing → Audience (“Split into batches”).
+                    </p>
+                  ) : (
+                    <div className="max-h-64 overflow-y-auto rounded-md border">
+                      {audienceGroups!.groups.map((g) => (
+                        <label key={g.id} className="flex cursor-pointer items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0 hover:bg-muted/40">
+                          <Checkbox checked={form.audience_group_ids.includes(g.id)} onCheckedChange={(v) => toggleGroup(g.id, v === true)} />
+                          <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {g.member_count} {g.member_count === 1 ? 'party' : 'parties'}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {pickedGroups.length > 1 && (
+                    <label className="flex items-start gap-2 text-sm">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={form.rotate_groups}
+                        onCheckedChange={(v) => set('rotate_groups', v === true)}
+                      />
+                      <span>
+                        Rotate: send each run to the next batch
+                        <span className="block text-xs text-muted-foreground">
+                          {form.recurrence
+                            ? `Run 1 goes to ${pickedGroups[0].name}, run 2 to ${pickedGroups[1].name}, and so on, starting over after the last batch.`
+                            : 'For repeating campaigns: pick a repeat (e.g. every day) under Send. Without a repeat, all picked batches get this campaign.'}
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {alwaysCount > 0 && (
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={!form.skip_always_include}
+                    onCheckedChange={(v) => set('skip_always_include', v !== true)}
+                  />
+                  <span>
+                    Also send to the {alwaysCount} “Always include” {alwaysCount === 1 ? 'party' : 'parties'}
+                    <span className="block text-xs text-muted-foreground">
+                      They get every campaign and are never in a batch, so they are messaged once.
+                    </span>
+                  </span>
+                </label>
+              )}
+
               {preview && (
                 <div className="rounded-lg bg-muted/40 px-4 py-3 text-sm">
                   <div className="flex items-center gap-1.5 font-medium">
                     <Users className="h-4 w-4" /> {preview.total} {preview.total === 1 ? 'party' : 'parties'} in this audience
+                    {(preview.always_included ?? 0) > 0 && (
+                      <span className="font-normal text-muted-foreground">(incl. {preview.always_included} always include)</span>
+                    )}
+                    {rotating && <span className="font-normal text-muted-foreground">· across all picked batches; each run sends to one</span>}
                   </div>
                   <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
                     {MARKETING_CHANNELS.map((c) => (
                       <span key={c.value} className={has(c.value) ? 'text-foreground' : ''}>
                         {c.label}: <b>{preview.reachable[c.value] ?? 0}</b> reachable
+                        {(preview.unsubscribed?.[c.value] ?? 0) > 0 && (
+                          <> · {preview.unsubscribed?.[c.value]} unsubscribed</>
+                        )}
                       </span>
                     ))}
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Parties without a mobile number, email or linked Telegram chat are skipped on that channel. Duplicate numbers get one message.
+                    Parties without a mobile number, email or linked Telegram chat are skipped on that channel. Duplicate numbers get one message. Numbers that replied STOP never get WhatsApp marketing.
                   </p>
                 </div>
               )}
@@ -868,6 +1038,7 @@ function CampaignEditor() {
                             <SelectItem value="yearly">Every year on this date</SelectItem>
                             <SelectItem value="monthly">Every month on this day</SelectItem>
                             <SelectItem value="weekly">Every week on this weekday</SelectItem>
+                            <SelectItem value="daily">Every day</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -897,8 +1068,11 @@ function CampaignEditor() {
                           <>
                             <div className="font-medium text-foreground">Next runs</div>
                             <ul className="mt-0.5 space-y-0.5">
-                              {upcomingRuns.map((d) => (
-                                <li key={d.getTime()}>{fmtRun(d)}</li>
+                              {upcomingRuns.map((d, i) => (
+                                <li key={d.getTime()}>
+                                  {fmtRun(d)}
+                                  {rotating && <span className="text-foreground"> → {rotationGroupName(i)}</span>}
+                                </li>
                               ))}
                             </ul>
                           </>

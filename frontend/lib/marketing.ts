@@ -38,10 +38,11 @@ export const CAMPAIGN_TYPES: { value: CampaignType; label: string }[] = [
 
 export const campaignTypeLabel = (t: string) => CAMPAIGN_TYPES.find((x) => x.value === t)?.label ?? t
 
-export type AudienceType = 'all_customers' | 'all_vendors' | 'all_parties' | 'category' | 'loyalty_members' | 'specific'
+export type AudienceType = 'all_customers' | 'all_vendors' | 'all_parties' | 'category' | 'loyalty_members' | 'specific' | 'groups'
 
 export const AUDIENCE_TYPES: { value: AudienceType; label: string }[] = [
   { value: 'all_customers', label: 'All customers' },
+  { value: 'groups', label: 'Audience groups (batches)' },
   { value: 'loyalty_members', label: 'Loyalty members (with points / cashback)' },
   { value: 'category', label: 'Party category' },
   { value: 'specific', label: 'Selected parties' },
@@ -52,7 +53,7 @@ export const AUDIENCE_TYPES: { value: AudienceType; label: string }[] = [
 export type CampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'partial' | 'failed' | 'completed'
 
 /** '' = one-time. yearly_occasion follows the occasion's date, which moves every year for lunar festivals. */
-export type Recurrence = '' | 'yearly_occasion' | 'yearly' | 'monthly' | 'weekly'
+export type Recurrence = '' | 'yearly_occasion' | 'yearly' | 'monthly' | 'weekly' | 'daily'
 
 export interface MarketingCampaign {
   id: string
@@ -75,6 +76,10 @@ export interface MarketingCampaign {
   audience_type: AudienceType
   audience_category: string
   audience_party_ids: string // JSON array
+  audience_group_ids: string // JSON array
+  rotate_groups: boolean
+  rotation_index: number
+  skip_always_include: boolean
   occasion_key: string
   occasion_name: string
   occasion_date: string
@@ -115,6 +120,11 @@ export interface CampaignForm {
   audience_type: AudienceType
   audience_category: string
   audience_party_ids: string[]
+  audience_group_ids: string[]
+  /** Repeating campaigns only: each run goes to the next group instead of all of them. */
+  rotate_groups: boolean
+  /** Leave the store's "always include" parties out of this campaign. */
+  skip_always_include: boolean
   occasion_key: string
   /** Display only (the server sets the name from the key). */
   occasion_name: string
@@ -143,6 +153,9 @@ export const emptyCampaignForm = (): CampaignForm => ({
   audience_type: 'all_customers',
   audience_category: '',
   audience_party_ids: [],
+  audience_group_ids: [],
+  rotate_groups: false,
+  skip_always_include: false,
   occasion_key: '',
   occasion_name: '',
   occasion_date: '',
@@ -184,6 +197,9 @@ export function campaignToForm(c: MarketingCampaign): CampaignForm {
     audience_type: c.audience_type || 'all_customers',
     audience_category: c.audience_category || '',
     audience_party_ids: parseJSONArray<string>(c.audience_party_ids),
+    audience_group_ids: parseJSONArray<string>(c.audience_group_ids),
+    rotate_groups: !!c.rotate_groups,
+    skip_always_include: !!c.skip_always_include,
     occasion_key: c.occasion_key || '',
     occasion_name: c.occasion_name || '',
     occasion_date: c.occasion_date || '',
@@ -203,6 +219,8 @@ export function recurrenceLabel(r: Recurrence | undefined, occasionName?: string
       return 'Every month'
     case 'weekly':
       return 'Every week'
+    case 'daily':
+      return 'Every day'
     default:
       return ''
   }
@@ -303,7 +321,66 @@ export interface ChannelsResponse {
 export interface AudiencePreview {
   total: number
   reachable: Partial<Record<MarketingChannel, number>>
+  /** Numbers in the audience that replied STOP (not sent on that channel). */
+  unsubscribed?: Partial<Record<MarketingChannel, number>>
   sample: { id: string; name: string }[]
+  /** Parties added by the store's "always include" list (not in the audience itself). */
+  always_included?: number
+}
+
+/**
+ * Audience group (Marketing → Audience). kind "batch" groups never overlap: a
+ * party is in at most one. kind "always" is the store's always-include list:
+ * its parties get every campaign and are never in a batch.
+ */
+export interface AudienceGroup {
+  id: string
+  name: string
+  description: string
+  kind: 'batch' | 'always'
+  sort_order: number
+  member_count: number
+}
+
+export interface AudienceGroupsResponse {
+  groups: AudienceGroup[]
+  always: AudienceGroup
+  /** party_id → group_id */
+  assignments: Record<string, string>
+  /** Active customers in no group (e.g. added after the last split). */
+  unassigned_customers: number
+}
+
+export interface SplitAudienceInput {
+  /** Number of batches (parties spread evenly). Ignored when batch_size is set. */
+  count?: number
+  /** Parties per batch; creates as many batches as needed (the last gets the rest). */
+  batch_size?: number
+  name_prefix?: string
+  party_type?: 'customer' | 'all'
+  category?: string
+  /** Also move parties already in another batch (a fresh split). */
+  include_assigned?: boolean
+}
+
+/** A WhatsApp number that unsubscribed from marketing (replied STOP). */
+export interface MarketingOptOut {
+  id: string
+  recipient: string
+  party_id?: string
+  party_name: string
+  /** whatsapp_reply | customer_agent | manual */
+  source: string
+  keyword: string
+  created_at: string
+}
+
+export interface WhatsAppInbound {
+  configured: boolean
+  provider?: string
+  webhook_url?: string
+  has_public_base?: boolean
+  verify_token?: string
 }
 
 export interface MarketingStats {
@@ -373,12 +450,48 @@ export const marketingApi = {
     return call<DeliveriesResponse>(`/campaigns/${id}/deliveries?${p.toString()}`)
   },
   preview: (form: CampaignForm) => call<AudiencePreview>('/audience/preview', json('POST', form)),
+  audienceGroups: () => call<AudienceGroupsResponse>('/audience-groups'),
+  /** fill: put up to `count` parties that are in no group yet into the new batch. */
+  createGroup: (
+    name: string,
+    description = '',
+    fill?: { count: number; party_type?: 'customer' | 'all'; category?: string },
+  ) =>
+    call<{ group: AudienceGroup; requested: number; added: number }>(
+      '/audience-groups',
+      json('POST', { name, description, fill_count: fill?.count ?? 0, party_type: fill?.party_type, category: fill?.category }),
+    ),
+  updateGroup: (id: string, name: string, description = '') =>
+    call<AudienceGroup>(`/audience-groups/${id}`, json('PUT', { name, description })),
+  deleteGroup: (id: string) => call<{ message: string }>(`/audience-groups/${id}`, { method: 'DELETE' }),
+  addGroupMembers: (id: string, partyIds: string[]) =>
+    call<{ added: number; moved: number; skipped_always_include: number; member_count: number }>(
+      `/audience-groups/${id}/members`,
+      json('POST', { party_ids: partyIds }),
+    ),
+  removeGroupMembers: (id: string, partyIds: string[]) =>
+    call<{ removed: number; member_count: number }>(`/audience-groups/${id}/members/remove`, json('POST', { party_ids: partyIds })),
+  splitAudience: (input: SplitAudienceInput) =>
+    call<{ groups: AudienceGroup[]; assigned: number }>('/audience-groups/split', json('POST', input)),
+  distributeAudience: (input: { group_ids?: string[]; party_type?: 'customer' | 'all'; category?: string } = {}) =>
+    call<{ assigned: number }>('/audience-groups/distribute', json('POST', input)),
+  whatsappInbound: () => call<WhatsAppInbound>('/whatsapp-inbound'),
+  optOuts: (search = '') =>
+    call<{ opt_outs: MarketingOptOut[]; total: number }>(`/opt-outs${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  addOptOut: (phone: string) => call<MarketingOptOut>('/opt-outs', json('POST', { phone })),
+  removeOptOut: (id: string) => call<{ message: string }>(`/opt-outs/${id}`, { method: 'DELETE' }),
   calendar: (from: string, to: string, region?: OccasionRegion | '') =>
     call<CalendarResponse>(`/calendar?from=${from}&to=${to}${region ? `&region=${region}` : ''}`),
   occasions: (from: string, to: string, key?: string) =>
     call<Occasion[]>(`/occasions?from=${from}&to=${to}${key ? `&key=${encodeURIComponent(key)}` : ''}`),
   test: (form: CampaignForm, channel: MarketingChannel, to: string) =>
     call<{ message: string }>('/test', json('POST', { ...form, channel, to })),
+  /** Uploads a banner image; returns its public URL for the campaign's image_url. */
+  uploadBanner: (file: File) => {
+    const body = new FormData()
+    body.append('image', file, file.name)
+    return call<{ image_url: string }>('/banner', { method: 'POST', body })
+  },
 }
 
 /** Fills {{placeholders}} with sample values for the live preview. */
@@ -427,9 +540,9 @@ export function previewValues(form: CampaignForm, storeName?: string): Record<st
 export const MESSAGE_PRESETS: Record<CampaignType, { message: string; sms: string; subject: string }> = {
   offer: {
     message:
-      'Hi {{first_name}}! 🎁\n\nEnjoy {{discount}} at {{store_name}} with code {{offer_code}}.\nShow this message at billing. Valid till {{valid_until}}.\n\nSee you soon!',
-    sms: '{{store_name}}: Get {{discount}} with code {{offer_code}}. Valid till {{valid_until}}.',
-    subject: '{{first_name}}, here is {{discount}} just for you',
+      "🎉 {{offer_title}} — Special Offer!\n\nHello {{first_name}},\n\nWe have an exciting offer for you!\n\n{{discount}}\n\nEnjoy this exclusive deal before it expires on {{valid_until}}.\n\nDon't miss out on this opportunity!\n\n{{store_name}}\n\nThank you for being with us!",
+    sms: '{{store_name}}: {{offer_title}} - {{discount}}. Valid till {{valid_until}}.',
+    subject: '{{offer_title}}: {{discount}} for you, {{first_name}}',
   },
   festival: {
     message:
@@ -544,25 +657,25 @@ export const WHATSAPP_TEMPLATE_SAMPLES: WATemplateSample[] = [
     ],
   },
   {
-    id: 'discount_coupon',
-    title: 'Discount coupon',
-    description: 'Exclusive coupon code to redeem at the counter before a date.',
+    id: 'special_offer',
+    title: 'Special offer',
+    description: 'Offer announcement with an image banner, the offer name, what is on offer and the expiry date.',
     campaignType: 'offer',
     category: 'MARKETING',
     language: 'en',
     languageLabel: 'English',
-    name: 'discount_coupon',
-    header: { type: 'text', text: 'A special offer for you 🎁' },
+    name: 'special_offer',
+    header: { type: 'image' },
     body:
-      'Hello {{1}},\n\nHere is an exclusive coupon from {{2}}. Use code *{{3}}* to get {{4}} on your purchase.\n\nShow this message at the counter before {{5}} to redeem it.',
+      "🎉 {{1}} — Special Offer!\n\nHello {{2}},\n\nWe have an exciting offer for you!\n\n{{3}}\n\nEnjoy this exclusive deal before it expires on {{4}}.\n\nDon't miss out on this opportunity!\n\n{{5}}\n\nThank you for being with us!",
     footer: STOP_FOOTER,
     buttons: [STOP_BUTTON],
     variables: [
-      { placeholder: '{{customer_name}}', sample: 'Asha' },
-      { placeholder: '{{store_name}}', sample: 'Sharma Stores' },
-      { placeholder: '{{offer_code}}', sample: 'SAVE100' },
-      { placeholder: '{{discount}}', sample: '₹100 off' },
-      { placeholder: '{{valid_until}}', sample: '31 Dec 2026' },
+      { placeholder: '{{offer_title}}', sample: 'Black Friday' },
+      { placeholder: '{{first_name}}', sample: 'Jack' },
+      { placeholder: '{{discount}}', sample: '20% off on Nuts' },
+      { placeholder: '{{valid_until}}', sample: '23 Apr 2026' },
+      { placeholder: '{{store_name}}', sample: 'MRO Dates' },
     ],
   },
   {
@@ -763,7 +876,7 @@ export interface CampaignTemplate {
 
 export const CAMPAIGN_TEMPLATES: CampaignTemplate[] = [
   { id: 'festival', title: 'Festival sale', description: 'Festive wishes with a discount code and expiry date.', type: 'festival', name: 'Festival Sale', waSampleId: 'festival_offer' },
-  { id: 'offer', title: 'Discount coupon', description: 'An exclusive coupon code to redeem at billing.', type: 'offer', name: 'Special Coupon Offer', waSampleId: 'discount_coupon' },
+  { id: 'offer', title: 'Special offer', description: 'Announce an offer with a banner image and expiry date.', type: 'offer', name: 'Special Offer', waSampleId: 'special_offer' },
   { id: 'promotion', title: 'General promotion', description: 'Weekend or clearance sale on selected items.', type: 'promotion', name: 'Weekend Sale', waSampleId: 'weekend_sale' },
   { id: 'new_arrival', title: 'New arrivals', description: 'Announce fresh stock or a new collection.', type: 'new_arrival', name: 'New Arrivals', waSampleId: 'new_arrivals' },
   { id: 'loyalty', title: 'Loyalty points reminder', description: 'Remind members of their points balance.', type: 'loyalty', name: 'Loyalty Points Reminder', waSampleId: 'loyalty_points_reminder' },

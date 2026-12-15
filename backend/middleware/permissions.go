@@ -37,6 +37,8 @@ GET /audit/*: audit.read
 * /audit/*: open
 * /customer-portal/*: customer_portal.manage
 * /shop-app/*: open
+* /downloads: open
+GET /app-update: open
 * /migration/*: open
 * /my-plan/*: plan.manage
 
@@ -108,6 +110,7 @@ GET /dashboard/gst-report: gst.read
 GET /dashboard/daily-report: reports.read
 GET /dashboard/periodic-report: reports.read
 GET /dashboard/stock-report: reports.read
+GET /dashboard/top-selling-items: reports.read
 GET /dashboard/party-balance-report: reports.read+parties.balances
 GET /dashboard/profit-loss-report: reports.profit
 GET /dashboard/billwise-profit-report: reports.profit
@@ -118,6 +121,7 @@ POST /dashboard/daily-profit-report/refresh: reports.profit
 GET /dashboard/daily-report/*: reports.read+reports.export
 GET /dashboard/periodic-report/*: reports.read+reports.export
 GET /dashboard/stock-report/*: reports.read+reports.export+products.cost_price
+GET /dashboard/top-selling-items/*: reports.read+reports.export
 GET /dashboard/profit-loss-report/*: reports.profit+reports.export
 GET /dashboard/billwise-profit-report/*: reports.profit+reports.export
 GET /dashboard/daily-profit-report/*: reports.profit+reports.export
@@ -161,6 +165,7 @@ GET /purchase/*: purchases.read purchases.update payment_outs.create purchase_re
 POST /purchase/bills/labels: purchases.read products.read
 POST /purchase/bills/download-pdf: purchases.read
 POST /purchase/bills/download-source: purchases.read
+POST /purchase/bills/:id/cancel: purchases.cancel
 POST /purchase/bills/import/csv: data.import
 POST /purchase/orders/:id/submit: purchases.create purchases.update
 POST /purchase/receipts/:id/submit: purchases.create purchases.update
@@ -205,6 +210,7 @@ DELETE /notifications/:id: notifications.read
 GET /compliance/audit-logs/*: audit.read
 * /compliance/roles/*: roles.manage
 GET /compliance/permissions: roles.manage
+PUT /compliance/permissions/super-admin-only: open
 GET /compliance/backups: data.export
 POST /compliance/backups: data.export
 * /compliance/*: settings.developer
@@ -280,6 +286,20 @@ GET /partners/*: profit_distribution.read profit_distribution.manage
 GET /profit-distributions/*: profit_distribution.read profit_distribution.manage
 * /profit-distributions/*: profit_distribution.manage
 
+GET /my-work: my_work.attendance my_work.mark my_work.salary my_work.payroll my_work.advances my_work.request
+GET /my-work/attendance: my_work.attendance
+POST /my-work/attendance: my_work.mark
+POST /my-work/attendance/check-out: my_work.mark
+GET /my-work/salary: my_work.salary
+GET /my-work/payroll: my_work.payroll
+GET /my-work/advances: my_work.advances
+GET /my-work/advance-requests: my_work.request my_work.advances
+POST /my-work/advance-requests: my_work.request
+POST /my-work/advance-requests/:id/withdraw: my_work.request
+
+GET /staff/login-accounts: staff.update+staff.salary
+PUT /staff/:id/login: staff.update+staff.salary
+* /staff/advance-requests/*: payroll.advances
 GET /staff/balances: payroll.read payroll.run payroll.advances staff.salary
 GET /staff/:id/balance: payroll.read payroll.run payroll.advances staff.salary
 GET /staff/deductions/*: payroll.read payroll.run payroll.advances staff.salary
@@ -359,6 +379,8 @@ GET /marketing/*: marketing.read marketing.send
 GET /sale-discount-settings: open
 PUT /sale-discount-settings: discounts.manage
 GET /discounts/*: discounts.read discounts.manage
+GET /promotions: discounts.read discounts.manage $sell
+* /promotions/*: discounts.manage
 
 * /printer/*: invoices.print pos.use estimates.read payments.read purchases.read products.read reports.read settings.print
 

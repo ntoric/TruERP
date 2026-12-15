@@ -52,11 +52,22 @@ type MarketingCampaign struct {
 	ImageURL string `json:"image_url"`
 
 	// Audience: all_customers, all_vendors, all_parties, category,
-	// loyalty_members, specific.
+	// loyalty_members, specific, groups.
 	AudienceType     string `json:"audience_type" gorm:"default:'all_customers'"`
 	AudienceCategory string `json:"audience_category"`
 	// AudiencePartyIDs is a JSON array of party UUIDs (audience_type=specific).
 	AudiencePartyIDs string `json:"audience_party_ids" gorm:"type:text"`
+	// AudienceGroupIDs is a JSON array of MarketingAudienceGroup (batch) IDs
+	// (audience_type=groups).
+	AudienceGroupIDs string `json:"audience_group_ids" gorm:"type:text"`
+	// RotateGroups (repeating campaigns with audience_type=groups): each run
+	// goes to the next group in AudienceGroupIDs instead of all of them.
+	// RotationIndex counts the runs sent so far.
+	RotateGroups  bool `json:"rotate_groups" gorm:"default:false"`
+	RotationIndex int  `json:"rotation_index" gorm:"default:0"`
+	// SkipAlwaysInclude leaves the store's "always include" parties out of
+	// this campaign (they are added to every campaign by default).
+	SkipAlwaysInclude bool `json:"skip_always_include" gorm:"default:false"`
 
 	// Status: draft, scheduled, sending, sent, partial, failed; a recurring
 	// series that has run its last time is completed.
@@ -109,5 +120,27 @@ type MarketingCampaignDelivery struct {
 	Status    string    `json:"status" gorm:"index"`
 	Error     string    `json:"error" gorm:"type:text"`
 	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// MarketingOptOut is a number (or address) that asked not to receive the
+// store's marketing on a channel, e.g. a customer who replied STOP to a
+// WhatsApp campaign. Campaign runs skip it on that channel; transactional
+// messages (invoices, statements) are not affected. Replying START, or a
+// staff member removing the row, subscribes the number again.
+type MarketingOptOut struct {
+	ID     uuid.UUID `json:"id" gorm:"type:uuid;primary_key;default:(uuid_generate_v4())"`
+	UserID uuid.UUID `json:"user_id" gorm:"type:uuid;not null;uniqueIndex:idx_mkt_optout_recipient"`
+	// Channel: whatsapp.
+	Channel string `json:"channel" gorm:"not null;uniqueIndex:idx_mkt_optout_recipient"`
+	// Recipient is the WhatsApp number with country code, digits only.
+	Recipient string     `json:"recipient" gorm:"not null;uniqueIndex:idx_mkt_optout_recipient"`
+	PartyID   *uuid.UUID `json:"party_id,omitempty" gorm:"type:uuid"`
+	PartyName string     `json:"party_name"`
+	// Source: whatsapp_reply (inbound webhook), customer_agent (bot / portal),
+	// manual (staff).
+	Source string `json:"source"`
+	// Keyword is the reply text that opted the number out (e.g. "STOP").
+	Keyword   string    `json:"keyword"`
 	CreatedAt time.Time `json:"created_at"`
 }

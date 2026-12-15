@@ -38,6 +38,7 @@ var permissionContract = map[string]string{
 	"discounts.read": "body", "discounts.manage": "PUT /sale-discount-settings",
 	"purchases.read": "GET /purchase/bills/stats", "purchases.create": "POST /purchase/bills",
 	"purchases.update": "PUT /purchase/bills/:id", "purchases.delete": "DELETE /purchase/bills/:id",
+	"purchases.cancel":      "POST /purchase/bills/:id/cancel",
 	"purchase_returns.read": "body", "purchase_returns.create": "POST /purchase-returns", "purchase_returns.update": "PUT /purchase-returns/:id",
 	"purchase_returns.delete": "DELETE /purchase-returns/:id",
 	"debit_notes.read":        "body", "debit_notes.create": "POST /debit-notes", "debit_notes.update": "PUT /debit-notes/:id",
@@ -63,7 +64,10 @@ var permissionContract = map[string]string{
 	"staff.salary":    "body",
 	"attendance.read": "body", "attendance.mark": "POST /attendance", "attendance.reminders": "PUT /settings/attendance-reminder",
 	"payroll.read": "body", "payroll.run": "POST /payroll", "payroll.advances": "POST /staff/advances",
-	"pos.use": "POST /pos/sessions", "pos.sessions": "GET /pos/sessions", "pos.close_any": "body", "pos.cost_price": "body",
+	"my_work.attendance": "GET /my-work/attendance", "my_work.mark": "POST /my-work/attendance", "my_work.salary": "GET /my-work/salary",
+	"my_work.payroll": "GET /my-work/payroll", "my_work.advances": "GET /my-work/advances",
+	"my_work.request": "POST /my-work/advance-requests",
+	"pos.use":         "POST /pos/sessions", "pos.sessions": "GET /pos/sessions", "pos.close_any": "body", "pos.cost_price": "body",
 	"marketing.read": "body", "marketing.send": "POST /marketing/campaigns", "marketing.channels": "body",
 	"loyalty.read": "body", "loyalty.redeem": "body", "loyalty.manage": "PUT /loyalty/settings",
 	"b2b_shop.manage": "PUT /b2b-shop/settings", "b2b_orders.read": "body", "b2b_orders.manage": "PUT /b2b-shop/orders/:id",
@@ -191,7 +195,7 @@ func TestPermissionContract(t *testing.T) {
 	f := newPermFixture(t)
 	for key := range f.perms {
 		route, listed := permissionContract[key]
-		if utils.IsSuperAdminOnlyPermission(key) {
+		if utils.IsReservedPermission(key) {
 			continue
 		}
 		if !listed {
@@ -378,7 +382,7 @@ func TestUserManagementCannotEscalate(t *testing.T) {
 	}
 	// Even if granted in the database, these stay with super admins.
 	f.grant("roles.manage", "stores.manage", "settings.developer")
-	for _, route := range []string{"GET /compliance/roles", "GET /stores", "GET /developer-settings", "DELETE /audit/logs", "POST /compliance/backups/:id/restore"} {
+	for _, route := range []string{"PUT /compliance/permissions/super-admin-only", "GET /stores", "GET /developer-settings", "DELETE /audit/logs", "POST /compliance/backups/:id/restore"} {
 		if w := f.call(route, nil); w.Code != 403 {
 			t.Errorf("%s = %d, want 403", route, w.Code)
 		}
