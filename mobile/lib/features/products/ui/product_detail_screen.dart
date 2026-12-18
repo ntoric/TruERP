@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/product.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -56,16 +57,18 @@ class ProductDetailScreen extends ConsumerWidget {
         title: Text(product?.name ?? 'Product'),
         actions: [
           if (product != null) ...[
-            IconButton(
-              tooltip: 'Edit',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => context.push('/products/${product.id}/edit'),
-            ),
-            IconButton(
-              tooltip: 'Delete',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () => _delete(context, ref, product),
-            ),
+            if (ref.canOpen('/products/${product.id}/edit'))
+              IconButton(
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => context.push('/products/${product.id}/edit'),
+              ),
+            if (ref.can('products.delete'))
+              IconButton(
+                tooltip: 'Delete',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _delete(context, ref, product),
+              ),
           ],
         ],
       ),
@@ -93,13 +96,15 @@ class ProductDetailScreen extends ConsumerWidget {
   }
 }
 
-class _Body extends StatelessWidget {
+class _Body extends ConsumerWidget {
   const _Body({required this.product});
   final Product product;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = product;
+    // The API hides purchase prices without this permission.
+    final cost = ref.can('products.cost_price');
     final stockColor = p.isOutOfStock
         ? StatusColors.danger
         : p.isLowStock
@@ -168,12 +173,13 @@ class _Body extends StatelessWidget {
               icon: Icons.sell_rounded,
               accent: const Color(0xFF2563EB),
             ),
-            StatTile(
-              label: 'Purchase price',
-              value: money(p.purchasePrice),
-              icon: Icons.shopping_bag_rounded,
-              accent: const Color(0xFFEA580C),
-            ),
+            if (cost)
+              StatTile(
+                label: 'Purchase price',
+                value: money(p.purchasePrice),
+                icon: Icons.shopping_bag_rounded,
+                accent: const Color(0xFFEA580C),
+              ),
             if (!p.isService)
               StatTile(
                 label: 'In stock',
@@ -182,15 +188,18 @@ class _Body extends StatelessWidget {
                 accent: stockColor,
                 caption: p.minStock > 0 ? 'Min ${qty(p.minStock)}' : null,
               ),
-            StatTile(
-              label: 'Margin',
-              value: money(margin),
-              icon: Icons.trending_up_rounded,
-              accent: margin >= 0 ? StatusColors.success : StatusColors.danger,
-              caption: p.salePrice > 0
-                  ? '${(margin / p.salePrice * 100).toStringAsFixed(1)}%'
-                  : null,
-            ),
+            if (cost)
+              StatTile(
+                label: 'Margin',
+                value: money(margin),
+                icon: Icons.trending_up_rounded,
+                accent: margin >= 0
+                    ? StatusColors.success
+                    : StatusColors.danger,
+                caption: p.salePrice > 0
+                    ? '${(margin / p.salePrice * 100).toStringAsFixed(1)}%'
+                    : null,
+              ),
           ],
         ),
         if (!p.isService) ...[
@@ -208,18 +217,20 @@ class _Body extends StatelessWidget {
                   label: const Text('By warehouse'),
                 ),
               ),
-              const SizedBox(width: Spacing.sm),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: () => showAdjustStockSheet(
-                    context,
-                    productId: p.id,
-                    productName: p.name,
+              if (ref.can('inventory.adjust'))
+                const SizedBox(width: Spacing.sm),
+              if (ref.can('inventory.adjust'))
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => showAdjustStockSheet(
+                      context,
+                      productId: p.id,
+                      productName: p.name,
+                    ),
+                    icon: const Icon(Icons.tune_rounded),
+                    label: const Text('Adjust stock'),
                   ),
-                  icon: const Icon(Icons.tune_rounded),
-                  label: const Text('Adjust stock'),
                 ),
-              ),
             ],
           ),
         ],

@@ -11,6 +11,10 @@ import 'paged.dart';
 class AuthTokenHolder {
   String? token;
   void Function()? onUnauthorized;
+
+  /// Called when the server refuses a request (403): the role may have
+  /// changed since the profile was loaded.
+  void Function()? onForbidden;
 }
 
 final authTokenHolderProvider = Provider<AuthTokenHolder>(
@@ -44,6 +48,7 @@ class ApiClient {
               !path.startsWith('/auth/login')) {
             _tokens.onUnauthorized?.call();
           }
+          if (e.response?.statusCode == 403) _tokens.onForbidden?.call();
           handler.next(e);
         },
       ),

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/paged.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/invoice.dart';
 import '../../../core/models/purchase.dart';
@@ -65,6 +66,9 @@ enum ReturnKind {
   final Color accent;
 
   bool get fromBill => this == ReturnKind.debitNote;
+
+  /// Permission prefix, e.g. `credit_notes` for `credit_notes.create`.
+  String get perm => route.replaceAll('-', '_');
 
   /// Status that finalises a draft: processed (returns) or issued (notes).
   String get finalStatus =>
@@ -269,9 +273,13 @@ class ReturnDocDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(returnDocProvider((kind.key, docId)));
     final d = async.asData?.value;
+    final p = kind.perm;
+    // Sales returns delete drafts; notes are cancelled (update or delete).
     final canCancel =
         d != null &&
-        (kind == ReturnKind.salesReturn ? d.isDraft : !d.isCancelled);
+        (kind == ReturnKind.salesReturn
+            ? d.isDraft && ref.can('$p.delete')
+            : !d.isCancelled && ref.canAny(['$p.update', '$p.delete']));
     return Scaffold(
       appBar: AppBar(
         title: Text(d?.number ?? kind.singular),
@@ -290,7 +298,8 @@ class ReturnDocDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
-      bottomNavigationBar: d == null || !d.isDraft
+      bottomNavigationBar:
+          d == null || !d.isDraft || !ref.canAny(['$p.create', '$p.update'])
           ? null
           : SaveBar(
               label: kind.finaliseLabel,
@@ -365,7 +374,10 @@ class ReturnDocDetailScreen extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  if (d.sourceId != null) ...[
+                  if (d.sourceId != null &&
+                      ref.canOpen(
+                        kind.fromBill ? '/purchases' : '/invoices',
+                      )) ...[
                     const SizedBox(height: Spacing.md),
                     OutlinedButton.icon(
                       onPressed: () => context.push(

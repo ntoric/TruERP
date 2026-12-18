@@ -1362,8 +1362,18 @@ class FakeApi extends ApiClient {
     }
     if (path.endsWith('/cash-movements')) {
       return [
-        {'type': 'cash_in', 'amount': 500, 'reason': 'Change from bank', 'created_at': '2026-11-24T05:00:00Z'},
-        {'type': 'cash_out', 'amount': 200, 'reason': '', 'created_at': '2026-11-24T08:00:00Z'},
+        {
+          'type': 'cash_in',
+          'amount': 500,
+          'reason': 'Change from bank',
+          'created_at': '2026-11-24T05:00:00Z',
+        },
+        {
+          'type': 'cash_out',
+          'amount': 200,
+          'reason': '',
+          'created_at': '2026-11-24T08:00:00Z',
+        },
       ];
     }
     if (path == '/pos/drafts') {
@@ -1371,10 +1381,30 @@ class FakeApi extends ApiClient {
         {
           'id': 'd1',
           'title': 'Ravi',
-          'cart_data': '{"items":[{"product":{"id":"pr1","name":"Cement 50kg","sale_price":420},"quantity":2,"total":840}]}',
+          'cart_data':
+              '{"items":[{"product":{"id":"pr1","name":"Cement 50kg","sale_price":420},"quantity":2,"total":840}]}',
           'created_at': '2026-11-24T06:00:00Z',
         },
       ];
+    }
+    if (path == '/my-work') {
+      // Nothing marked today and yesterday's shift still open: every button
+      // and the open-shift note show, the widest the attendance card gets.
+      return {
+        'linked': true,
+        'can': {'attendance': true, 'mark': true},
+        'today': '2026-11-25',
+        'staff': {'name': 'Mohammed Shahid', 'is_active': true},
+        'attendance': null,
+        'open_shift': {
+          'id': 'att1',
+          'date': '2026-11-24',
+          'status': 'present',
+          'check_in_time': '2026-11-24T14:30:00Z',
+          'check_out_time': null,
+          'work_hours': 0,
+        },
+      };
     }
     return <String, dynamic>{};
   }
@@ -1833,6 +1863,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 200));
         }
         expect(tester.takeException(), isNull);
+        if (name == 'home') {
+          // Staff mark attendance from the first screen.
+          for (final label in ['Check in', 'Half day', 'Absent', 'Check out']) {
+            expect(find.text(label), findsOneWidget);
+          }
+        }
       });
     }
   }

@@ -1,6 +1,6 @@
 # TruERP Chat
 
-A standalone AI chat interface for the TruERP MCP server. It runs an agentic
+A standalone AI chat interface for TruERP's MCP server (built into the backend). It runs an agentic
 loop — the model streams a reply, calls MCP tools against the live ERP API,
 and continues until it produces a final answer.
 
@@ -12,15 +12,16 @@ and continues until it produces a final answer.
 | OpenRouter | OpenAI-compatible, needs `OPENROUTER_API_KEY`                      |
 | Ollama     | Local models via `http://localhost:11434` (no key required)        |
 
-The chat server spawns `mcp-server/dist/index.js` as a stdio MCP child
-process — the same way Claude Desktop / Cursor launch it — and exposes all
-~390 TruERP tools to the model.
+The chat server connects to the backend's built-in MCP server over Streamable
+HTTP (`<TRUERP_API_URL>/mcp`), signed in as the configured TruERP user, and
+exposes its ~720 tools to the model. Tools act with that user's role and
+permissions.
 
 ## Requirements
 
 - Node.js ≥ 18 (built-in `fetch` + `.env` loading used)
-- Built MCP server: `cd ../mcp-server && npm run build`
-- Running TruERP backend (default `http://localhost:8088`)
+- Running TruERP backend (default `http://localhost:8088`), with the MCP
+  server on (the default; `MCP_ENABLED=false` turns it off)
 
 ## Setup
 
@@ -39,21 +40,20 @@ Open http://localhost:8788
 | Env var                 | Default                          | Description                                    |
 | ----------------------- | -------------------------------- | ---------------------------------------------- |
 | `PORT`                  | `8788`                           | HTTP port for the chat UI                      |
-| `TRUERP_API_URL`        | `http://localhost:8088`          | Backend URL handed to the MCP server           |
+| `TRUERP_API_URL`        | `http://localhost:8088`          | Backend URL (login and MCP)                    |
 | `TRUERP_TOKEN`          | —                                | Pre-issued JWT (alt. to email/password)        |
-| `TRUERP_EMAIL/PASSWORD` | —                                | TruERP login                                   |
+| `TRUERP_EMAIL/PASSWORD` | —                                | TruERP login (`TRUERP_TOTP_CODE` for 2FA)      |
 | `TRUERP_STORE_ID`       | —                                | `X-Store-ID` header (super-admin scoping)      |
 | `GEMINI_API_KEY`        | —                                | Fallback if no key entered in UI               |
 | `OPENROUTER_API_KEY`    | —                                | Fallback if no key entered in UI               |
 | `OLLAMA_BASE_URL`       | `http://localhost:11434`         | Ollama daemon URL                              |
-| `MCP_SERVER_PATH`       | `../mcp-server/dist/index.js`    | Path to the MCP server entrypoint              |
-| `MCP_SERVER_COMMAND`    | `node`                           | Full command override (`MCP_SERVER_ARGS` too)  |
+| `MCP_URL`               | `$TRUERP_API_URL/mcp`            | MCP endpoint (`?toolsets=essentials` narrows)  |
 | `MAX_TOOL_RESULT_CHARS` | `40000`                          | Per-call truncation before feeding the model   |
 | `MAX_AGENT_ITERATIONS`  | `16`                             | Tool-loop safety cap                           |
 
 ## Tool selection
 
-With ~390 tools registered, sending every schema on each request is heavy —
+With ~720 tools registered, sending every schema on each request is heavy —
 especially for small-context Ollama models. Use the **Tools** panel in the
 sidebar to enable only the domains you need (e.g. just `list_invoices`,
 `get_invoice`, `create_invoice` for billing questions). Selections persist
@@ -62,7 +62,7 @@ in `localStorage`.
 ## How it works
 
 ```
-browser ──SSE──▶ chat server ──spawn stdio──▶ mcp-server ──REST──▶ TruERP backend
+browser ──SSE──▶ chat server ──HTTP /mcp──▶ TruERP backend (built-in MCP server)
                      │
                      └─▶ Gemini / OpenRouter / Ollama (streaming, tool calls)
 ```

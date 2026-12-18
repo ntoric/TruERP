@@ -101,6 +101,10 @@ func (a *App) startAPI(ctx context.Context) error {
 	a.dataRoot = dataRoot
 	log.Printf("TruERP data directory: %s", dataRoot)
 
+	// Desktop sessions run on the user's own machine and the window often stays
+	// open for days; a long lifetime plus in-app refresh keeps them signed in.
+	utils.ConfigureSessionTokenTTL(30 * 24 * time.Hour)
+
 	utils.InitDatabase()
 	controllers.EnsureDefaultSuperAdmin()
 	// Links customers/owners who press Start on the store's Telegram bot.

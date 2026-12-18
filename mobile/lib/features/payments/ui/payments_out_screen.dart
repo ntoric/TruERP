@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/models/purchase.dart';
@@ -35,12 +36,14 @@ class _PaymentsOutScreenState extends ConsumerState<PaymentsOutScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Payments made')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-payment-out',
-        onPressed: () => context.push('/payments-out/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Pay vendor'),
-      ),
+      floatingActionButton: ref.canOpen('/payments-out/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-payment-out',
+              onPressed: () => context.push('/payments-out/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Pay vendor'),
+            )
+          : null,
       body: ContentWidth(
         maxWidth: 900,
         child: PagedListView<PaymentOut>(
@@ -160,7 +163,7 @@ class _Sheet extends ConsumerWidget {
             if (p.isCancelled && p.cancelReason.isNotEmpty)
               KeyValueRow('Cancel reason', p.cancelReason),
             const SizedBox(height: Spacing.lg),
-            if (p.purchaseBillId != null)
+            if (p.purchaseBillId != null && ref.canOpen('/purchases'))
               OutlinedButton.icon(
                 icon: const Icon(Icons.description_outlined),
                 label: const Text('Open bill'),
@@ -169,7 +172,11 @@ class _Sheet extends ConsumerWidget {
                   context.push('/purchases/${p.purchaseBillId}');
                 },
               ),
-            if (!p.isCancelled)
+            if (!p.isCancelled &&
+                ref.canAny(const [
+                  'payment_outs.update',
+                  'payment_outs.delete',
+                ]))
               TextButton.icon(
                 style: TextButton.styleFrom(
                   foregroundColor: StatusColors.danger,

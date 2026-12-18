@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/inventory.dart';
 import '../../../core/theme/app_theme.dart';
@@ -44,12 +45,14 @@ class _ListState extends ConsumerState<TransfersScreen> {
     final repo = ref.read(inventoryRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Stock transfers')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-transfer',
-        onPressed: () => context.push('/stock/transfers/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New transfer'),
-      ),
+      floatingActionButton: ref.canOpen('/stock/transfers/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-transfer',
+              onPressed: () => context.push('/stock/transfers/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New transfer'),
+            )
+          : null,
       body: ContentWidth(
         maxWidth: 900,
         child: PagedListView<StockTransfer>(
@@ -150,7 +153,9 @@ class TransferDetailScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Transfer')),
       bottomNavigationBar:
-          t == null || (t.status != 'draft' && t.status != 'submitted')
+          t == null ||
+              (t.status != 'draft' && t.status != 'submitted') ||
+              !ref.can('inventory.transfer')
           ? null
           : SaveBar(
               label: t.status == 'draft' ? 'Mark sent' : 'Mark received',

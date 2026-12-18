@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/party.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -70,11 +71,12 @@ class PartyDetailScreen extends ConsumerWidget {
         title: Text(party?.name ?? 'Party'),
         actions: [
           if (party != null) ...[
-            IconButton(
-              tooltip: 'Edit',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => context.push('/parties/${party.id}/edit'),
-            ),
+            if (ref.canOpen('/parties/${party.id}/edit'))
+              IconButton(
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => context.push('/parties/${party.id}/edit'),
+              ),
             PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'delete') _delete(context, ref, party);
@@ -94,39 +96,43 @@ class PartyDetailScreen extends ConsumerWidget {
                 }
               },
               itemBuilder: (_) => [
-                if (!party.isVendor) ...const [
-                  PopupMenuItem(
-                    value: 'estimate',
-                    child: ListTile(
-                      leading: Icon(Icons.request_quote_outlined),
-                      title: Text('New estimate'),
+                if (!party.isVendor) ...[
+                  if (ref.canOpen('/estimates/new'))
+                    const PopupMenuItem(
+                      value: 'estimate',
+                      child: ListTile(
+                        leading: Icon(Icons.request_quote_outlined),
+                        title: Text('New estimate'),
+                      ),
                     ),
-                  ),
-                  PopupMenuItem(
-                    value: 'challan',
-                    child: ListTile(
-                      leading: Icon(Icons.local_shipping_outlined),
-                      title: Text('New delivery challan'),
+                  if (ref.canOpen('/delivery-challans/new'))
+                    const PopupMenuItem(
+                      value: 'challan',
+                      child: ListTile(
+                        leading: Icon(Icons.local_shipping_outlined),
+                        title: Text('New delivery challan'),
+                      ),
                     ),
-                  ),
                 ],
-                const PopupMenuItem(
-                  value: 'pdf',
-                  child: ListTile(
-                    leading: Icon(Icons.picture_as_pdf_outlined),
-                    title: Text('Share ledger PDF'),
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: ListTile(
-                    leading: Icon(
-                      Icons.delete_outline,
-                      color: StatusColors.danger,
+                if (ref.can('parties.balances'))
+                  const PopupMenuItem(
+                    value: 'pdf',
+                    child: ListTile(
+                      leading: Icon(Icons.picture_as_pdf_outlined),
+                      title: Text('Share ledger PDF'),
                     ),
-                    title: Text('Delete'),
                   ),
-                ),
+                if (ref.can('parties.delete'))
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.delete_outline,
+                        color: StatusColors.danger,
+                      ),
+                      title: Text('Delete'),
+                    ),
+                  ),
               ],
             ),
           ],
@@ -151,12 +157,12 @@ class _Body extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = party;
-    final ledger = ref.watch(_ledgerProvider(p.id));
+    final balances = ref.can('parties.balances');
 
     return RefreshIndicator(
       onRefresh: () async {
         ref.invalidate(partyProvider(p.id));
-        ref.invalidate(_ledgerProvider(p.id));
+        if (balances) ref.invalidate(_ledgerProvider(p.id));
       },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(
@@ -174,27 +180,32 @@ class _Body extends ConsumerWidget {
                 const SizedBox(height: Spacing.md),
                 _Actions(party: p),
                 const SizedBox(height: Spacing.lg),
-                SectionCard(
-                  title: 'Ledger',
-                  padding: const EdgeInsets.fromLTRB(
-                    0,
-                    Spacing.sm,
-                    0,
-                    Spacing.sm,
-                  ),
-                  child: ledger.when(
-                    loading: () => const SizedBox(
-                      height: 160,
-                      child: SkeletonList(count: 3),
+                if (balances) ...[
+                  SectionCard(
+                    title: 'Ledger',
+                    padding: const EdgeInsets.fromLTRB(
+                      0,
+                      Spacing.sm,
+                      0,
+                      Spacing.sm,
                     ),
-                    error: (e, _) => ErrorView(
-                      error: e,
-                      onRetry: () => ref.invalidate(_ledgerProvider(p.id)),
-                    ),
-                    data: (l) => _LedgerView(ledger: l),
+                    child: ref
+                        .watch(_ledgerProvider(p.id))
+                        .when(
+                          loading: () => const SizedBox(
+                            height: 160,
+                            child: SkeletonList(count: 3),
+                          ),
+                          error: (e, _) => ErrorView(
+                            error: e,
+                            onRetry: () =>
+                                ref.invalidate(_ledgerProvider(p.id)),
+                          ),
+                          data: (l) => _LedgerView(ledger: l),
+                        ),
                   ),
-                ),
-                const SizedBox(height: Spacing.lg),
+                  const SizedBox(height: Spacing.lg),
+                ],
                 _DetailsCard(party: p),
               ],
             ),
@@ -205,12 +216,12 @@ class _Body extends ConsumerWidget {
   }
 }
 
-class _HeaderCard extends StatelessWidget {
+class _HeaderCard extends ConsumerWidget {
   const _HeaderCard({required this.party});
   final Party party;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = party;
     final color = p.toCollect
         ? StatusColors.success
@@ -250,37 +261,39 @@ class _HeaderCard extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(height: Spacing.xl),
-            // Balance gets its own line so large amounts never crowd the name.
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    p.toCollect
-                        ? 'To collect'
-                        : p.toPay
-                        ? 'To pay'
-                        : 'Balance',
-                    style: context.text.bodyMedium?.copyWith(
-                      color: context.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
+            if (ref.can('parties.balances')) ...[
+              const Divider(height: Spacing.xl),
+              // Balance gets its own line so large amounts never crowd the name.
+              Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      money(p.balance.abs()),
-                      style: context.text.titleLarge?.copyWith(
-                        color: color,
-                        fontWeight: FontWeight.w700,
+                      p.toCollect
+                          ? 'To collect'
+                          : p.toPay
+                          ? 'To pay'
+                          : 'Balance',
+                      style: context.text.bodyMedium?.copyWith(
+                        color: context.colors.onSurfaceVariant,
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        money(p.balance.abs()),
+                        style: context.text.titleLarge?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -288,13 +301,14 @@ class _HeaderCard extends StatelessWidget {
   }
 }
 
-class _Actions extends StatelessWidget {
+class _Actions extends ConsumerWidget {
   const _Actions({required this.party});
   final Party party;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = party;
+    final pay = p.isVendor ? '/payments-out/new' : '/payments-in/new';
     // Icon above label so three fit side by side on narrow phones.
     Widget contact(IconData icon, String label, VoidCallback? onTap) =>
         Expanded(
@@ -346,37 +360,41 @@ class _Actions extends StatelessWidget {
         const SizedBox(height: Spacing.sm),
         Row(
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => context.push(
-                  p.isVendor
-                      ? '/purchases/new?party=${p.id}'
-                      : '/invoices/new?party=${p.id}',
+            if (ref.canOpen(p.isVendor ? '/purchases/new' : '/invoices/new'))
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => context.push(
+                    p.isVendor
+                        ? '/purchases/new?party=${p.id}'
+                        : '/invoices/new?party=${p.id}',
+                  ),
+                  icon: Icon(
+                    p.isVendor
+                        ? Icons.shopping_bag_rounded
+                        : Icons.receipt_long_rounded,
+                  ),
+                  label: Text(p.isVendor ? 'New purchase' : 'New invoice'),
                 ),
-                icon: Icon(
-                  p.isVendor
-                      ? Icons.shopping_bag_rounded
-                      : Icons.receipt_long_rounded,
-                ),
-                label: Text(p.isVendor ? 'New purchase' : 'New invoice'),
               ),
-            ),
-            const SizedBox(width: Spacing.sm),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () => context.push(
-                  p.isVendor
-                      ? '/payments-out/new?party=${p.id}'
-                      : '/payments-in/new?party=${p.id}',
+            if (ref.canOpen(p.isVendor ? '/purchases/new' : '/invoices/new') &&
+                ref.canOpen(pay))
+              const SizedBox(width: Spacing.sm),
+            if (ref.canOpen(pay))
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => context.push(
+                    p.isVendor
+                        ? '/payments-out/new?party=${p.id}'
+                        : '/payments-in/new?party=${p.id}',
+                  ),
+                  icon: Icon(
+                    p.isVendor
+                        ? Icons.call_made_rounded
+                        : Icons.call_received_rounded,
+                  ),
+                  label: Text(p.isVendor ? 'Pay' : 'Receive'),
                 ),
-                icon: Icon(
-                  p.isVendor
-                      ? Icons.call_made_rounded
-                      : Icons.call_received_rounded,
-                ),
-                label: Text(p.isVendor ? 'Pay' : 'Receive'),
               ),
-            ),
           ],
         ),
       ],
@@ -384,12 +402,12 @@ class _Actions extends StatelessWidget {
   }
 }
 
-class _LedgerView extends StatelessWidget {
+class _LedgerView extends ConsumerWidget {
   const _LedgerView({required this.ledger});
   final PartyLedger ledger;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (ledger.entries.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(Spacing.lg),
@@ -421,9 +439,10 @@ class _LedgerView extends StatelessWidget {
         for (final e in entries.take(50))
           ListTile(
             dense: true,
-            onTap: _ledgerRoute(e) == null
-                ? null
-                : () => context.push(_ledgerRoute(e)!),
+            onTap: switch (_ledgerRoute(e)) {
+              final r? when ref.canOpen(r) => () => context.push(r),
+              _ => null,
+            },
             title: Text(
               e.voucher.isNotEmpty ? e.voucher : titleCase(e.type),
               style: const TextStyle(fontWeight: FontWeight.w500),

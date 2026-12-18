@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/line_item.dart';
 import '../../../core/models/party.dart';
@@ -39,12 +40,14 @@ class _ListState extends ConsumerState<PurchaseOrdersScreen> {
     final repo = ref.read(purchasesRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Purchase orders')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-po',
-        onPressed: () => context.push('/purchase-orders/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New order'),
-      ),
+      floatingActionButton: ref.canOpen('/purchase-orders/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-po',
+              onPressed: () => context.push('/purchase-orders/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New order'),
+            )
+          : null,
       body: ContentWidth(
         maxWidth: 900,
         child: PagedListView<PurchaseOrder>(
@@ -149,7 +152,7 @@ class PurchaseOrderDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(o?.number ?? 'Purchase order'),
         actions: [
-          if (o != null && o.isDraft)
+          if (o != null && o.isDraft && ref.can('purchases.delete'))
             IconButton(
               tooltip: 'Delete',
               icon: const Icon(Icons.delete_outline),
@@ -157,7 +160,10 @@ class PurchaseOrderDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
-      bottomNavigationBar: o == null || !o.isDraft
+      bottomNavigationBar:
+          o == null ||
+              !o.isDraft ||
+              !ref.canAny(const ['purchases.create', 'purchases.update'])
           ? null
           : SaveBar(
               label: 'Submit order',

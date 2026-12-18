@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/purchase.dart';
 import '../../../core/theme/tokens.dart';
@@ -92,7 +93,7 @@ class _PurchaseBillsScreenState extends ConsumerState<PurchaseBillsScreen> {
         message: filtered
             ? null
             : 'Record bills from your vendors to track what you owe and update stock.',
-        action: filtered
+        action: filtered || !ref.canOpen('/purchases/new')
             ? null
             : FilledButton.icon(
                 onPressed: () => context.push('/purchases/new'),
@@ -117,47 +118,54 @@ class _PurchaseBillsScreenState extends ConsumerState<PurchaseBillsScreen> {
         title: Text(widget.isTab ? 'Purchases' : 'Purchase bills'),
         automaticallyImplyLeading: !widget.isTab,
         actions: [
-          IconButton(
-            tooltip: 'Payments made',
-            icon: const Icon(Icons.call_made_rounded),
-            onPressed: () => context.push('/payments-out'),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'More',
-            onSelected: (r) => context.push(r),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: '/purchase-returns',
-                child: ListTile(
-                  leading: Icon(Icons.undo_rounded),
-                  title: Text('Purchase returns'),
-                ),
-              ),
-              PopupMenuItem(
-                value: '/purchase-orders',
-                child: ListTile(
-                  leading: Icon(Icons.shopping_cart_checkout_rounded),
-                  title: Text('Purchase orders'),
-                ),
-              ),
-              PopupMenuItem(
-                value: '/expenses',
-                child: ListTile(
-                  leading: Icon(Icons.receipt_rounded),
-                  title: Text('Expenses'),
-                ),
-              ),
-            ],
-          ),
+          if (ref.canOpen('/payments-out'))
+            IconButton(
+              tooltip: 'Payments made',
+              icon: const Icon(Icons.call_made_rounded),
+              onPressed: () => context.push('/payments-out'),
+            ),
+          if (_more.any(ref.canOpen))
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (r) => context.push(r),
+              itemBuilder: (_) => [
+                if (ref.canOpen('/purchase-returns'))
+                  const PopupMenuItem(
+                    value: '/purchase-returns',
+                    child: ListTile(
+                      leading: Icon(Icons.undo_rounded),
+                      title: Text('Purchase returns'),
+                    ),
+                  ),
+                if (ref.canOpen('/purchase-orders'))
+                  const PopupMenuItem(
+                    value: '/purchase-orders',
+                    child: ListTile(
+                      leading: Icon(Icons.shopping_cart_checkout_rounded),
+                      title: Text('Purchase orders'),
+                    ),
+                  ),
+                if (ref.canOpen('/expenses'))
+                  const PopupMenuItem(
+                    value: '/expenses',
+                    child: ListTile(
+                      leading: Icon(Icons.receipt_rounded),
+                      title: Text('Expenses'),
+                    ),
+                  ),
+              ],
+            ),
           if (widget.isTab) const AccountButton(),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-purchase',
-        onPressed: () => context.push('/purchases/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New purchase'),
-      ),
+      floatingActionButton: ref.canOpen('/purchases/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-purchase',
+              onPressed: () => context.push('/purchases/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New purchase'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null
@@ -172,3 +180,6 @@ class _PurchaseBillsScreenState extends ConsumerState<PurchaseBillsScreen> {
     );
   }
 }
+
+/// Screens in the app bar's overflow menu.
+const _more = ['/purchase-returns', '/purchase-orders', '/expenses'];

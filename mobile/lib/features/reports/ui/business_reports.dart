@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/reports.dart';
 import '../../../core/theme/app_theme.dart';
@@ -704,15 +705,18 @@ class _BwState extends ConsumerState<BillwiseProfitScreen> {
                   ),
                 ),
             ],
-            const SizedBox(height: Spacing.md),
-            OutlinedButton.icon(
-              onPressed: () {
-                Navigator.pop(ctx);
-                context.push('/invoices/${b.invoiceId}');
-              },
-              icon: const Icon(Icons.receipt_long_outlined),
-              label: const Text('Open invoice'),
-            ),
+            if (ref.read(currentUserProvider)?.canOpen('/invoices') ??
+                false) ...[
+              const SizedBox(height: Spacing.md),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  context.push('/invoices/${b.invoiceId}');
+                },
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Open invoice'),
+              ),
+            ],
           ],
         ),
       ),

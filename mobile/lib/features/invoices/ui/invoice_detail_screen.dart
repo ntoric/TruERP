@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/invoice.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/theme/app_theme.dart';
@@ -91,16 +92,17 @@ class InvoiceDetailScreen extends ConsumerWidget {
         title: Text(inv?.number ?? 'Invoice'),
         actions: [
           if (inv != null) ...[
-            IconButton(
-              tooltip: 'Share PDF',
-              icon: const Icon(Icons.ios_share_rounded),
-              onPressed: () => sharePdf(
-                context,
-                ref.read(apiClientProvider),
-                '/invoices/${inv.id}/pdf',
-                _pdfFilename(inv.number, inv.partyName),
+            if (ref.can('invoices.print'))
+              IconButton(
+                tooltip: 'Share PDF',
+                icon: const Icon(Icons.ios_share_rounded),
+                onPressed: () => sharePdf(
+                  context,
+                  ref.read(apiClientProvider),
+                  '/invoices/${inv.id}/pdf',
+                  _pdfFilename(inv.number, inv.partyName),
+                ),
               ),
-            ),
             PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'wa') _whatsapp(context, ref, inv);
@@ -116,14 +118,15 @@ class InvoiceDetailScreen extends ConsumerWidget {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
-                  value: 'wa',
-                  child: ListTile(
-                    leading: Icon(Icons.chat_outlined),
-                    title: Text('Send on WhatsApp'),
+                if (ref.can('invoices.print'))
+                  const PopupMenuItem(
+                    value: 'wa',
+                    child: ListTile(
+                      leading: Icon(Icons.chat_outlined),
+                      title: Text('Send on WhatsApp'),
+                    ),
                   ),
-                ),
-                if (inv.party != null)
+                if (inv.party != null && ref.canOpen('/parties'))
                   const PopupMenuItem(
                     value: 'party',
                     child: ListTile(
@@ -132,22 +135,25 @@ class InvoiceDetailScreen extends ConsumerWidget {
                     ),
                   ),
                 if (!inv.isCancelled && inv.items.isNotEmpty) ...[
-                  const PopupMenuItem(
-                    value: 'return',
-                    child: ListTile(
-                      leading: Icon(Icons.assignment_return_outlined),
-                      title: Text('Return items'),
+                  if (ref.can('sales_returns.create'))
+                    const PopupMenuItem(
+                      value: 'return',
+                      child: ListTile(
+                        leading: Icon(Icons.assignment_return_outlined),
+                        title: Text('Return items'),
+                      ),
                     ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'credit',
-                    child: ListTile(
-                      leading: Icon(Icons.note_add_outlined),
-                      title: Text('Credit note'),
+                  if (ref.can('credit_notes.create'))
+                    const PopupMenuItem(
+                      value: 'credit',
+                      child: ListTile(
+                        leading: Icon(Icons.note_add_outlined),
+                        title: Text('Credit note'),
+                      ),
                     ),
-                  ),
                 ],
-                if (!inv.isCancelled)
+                if (!inv.isCancelled &&
+                    ref.canAny(const ['invoices.update', 'invoices.cancel']))
                   const PopupMenuItem(
                     value: 'cancel',
                     child: ListTile(
@@ -164,7 +170,10 @@ class InvoiceDetailScreen extends ConsumerWidget {
         ],
       ),
       bottomNavigationBar:
-          inv == null || inv.isCancelled || inv.balanceDue <= 0.005
+          inv == null ||
+              inv.isCancelled ||
+              inv.balanceDue <= 0.005 ||
+              !ref.can('payments.create')
           ? null
           : SaveBar(
               label: 'Record payment',
@@ -535,6 +544,9 @@ String _pdfFilename(String number, String partyName) {
       .replaceAll(RegExp(r'_+'), '_')
       .replaceAll(RegExp(r'^_+|_+$'), '');
   var party = clean(partyName);
-  if (party.length > 60) party = party.substring(0, 60).replaceAll(RegExp(r'_+$'), '');
-  return party.isEmpty ? 'Invoice_${clean(number)}.pdf' : 'Invoice_${clean(number)}_$party.pdf';
+  if (party.length > 60)
+    party = party.substring(0, 60).replaceAll(RegExp(r'_+$'), '');
+  return party.isEmpty
+      ? 'Invoice_${clean(number)}.pdf'
+      : 'Invoice_${clean(number)}_$party.pdf';
 }

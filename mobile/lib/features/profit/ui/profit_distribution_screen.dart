@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/money.dart';
 import '../../../core/models/payment.dart';
@@ -60,16 +61,18 @@ class _State extends ConsumerState<ProfitDistributionScreen>
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'profit-fab',
-        onPressed: () => onPartners
-            ? showPartnerSheet(context)
-            : context.push('/profit-distribution/new'),
-        icon: Icon(
-          onPartners ? Icons.person_add_alt_rounded : Icons.add_rounded,
-        ),
-        label: Text(onPartners ? 'Add partner' : 'New payout'),
-      ),
+      floatingActionButton: ref.can('profit_distribution.manage')
+          ? FloatingActionButton.extended(
+              heroTag: 'profit-fab',
+              onPressed: () => onPartners
+                  ? showPartnerSheet(context)
+                  : context.push('/profit-distribution/new'),
+              icon: Icon(
+                onPartners ? Icons.person_add_alt_rounded : Icons.add_rounded,
+              ),
+              label: Text(onPartners ? 'Add partner' : 'New payout'),
+            )
+          : null,
       body: TabBarView(
         controller: _tabs,
         children: [
@@ -196,7 +199,9 @@ class _Payouts extends ConsumerWidget {
                   ),
                 for (final d in list)
                   ListTile(
-                    onLongPress: () => _delete(context, ref, d),
+                    onLongPress: ref.can('profit_distribution.manage')
+                        ? () => _delete(context, ref, d)
+                        : null,
                     leading: InitialsAvatar(d.partner?.name ?? '?'),
                     title: Text(
                       d.partner?.name ?? 'Partner',
@@ -285,8 +290,11 @@ class _Partners extends ConsumerWidget {
                 separatorBuilder: (_, __) => const Divider(indent: 72),
                 itemBuilder: (ctx, i) {
                   final p = list[i];
+                  final manage = ref.can('profit_distribution.manage');
                   return ListTile(
-                    onTap: () => showPartnerSheet(context, existing: p),
+                    onTap: manage
+                        ? () => showPartnerSheet(context, existing: p)
+                        : null,
                     leading: InitialsAvatar(
                       p.name,
                       color: p.isActive ? null : StatusColors.neutral,
@@ -316,11 +324,12 @@ class _Partners extends ConsumerWidget {
                             Text('paid out', style: ctx.text.labelSmall),
                           ],
                         ),
-                        IconButton(
-                          tooltip: 'Delete',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _delete(context, ref, p),
-                        ),
+                        if (manage)
+                          IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _delete(context, ref, p),
+                          ),
                       ],
                     ),
                   );

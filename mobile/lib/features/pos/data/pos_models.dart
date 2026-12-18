@@ -60,7 +60,12 @@ class PosSession {
 }
 
 class CashMovement {
-  const CashMovement({required this.type, required this.amount, this.reason = '', this.at});
+  const CashMovement({
+    required this.type,
+    required this.amount,
+    this.reason = '',
+    this.at,
+  });
   final String type;
   final double amount;
   final String reason;
@@ -95,13 +100,24 @@ class CartLine {
     taxRate: product.taxRate,
   );
 
-  JsonMap toDraftJson() => {'product': product.toSnapshot(), 'quantity': quantity, 'total': total};
+  JsonMap toDraftJson() => {
+    'product': product.toSnapshot(),
+    'quantity': quantity,
+    'total': total,
+  };
 }
 
 /// A bill on hold (`/pos/drafts`). `cart_data` is shared with the web POS:
 /// either a list of lines or `{items: [...], discountValue, ...}`.
 class HeldBill {
-  const HeldBill({required this.id, required this.title, required this.lines, this.partyId, this.discount = 0, this.createdAt});
+  const HeldBill({
+    required this.id,
+    required this.title,
+    required this.lines,
+    this.partyId,
+    this.discount = 0,
+    this.createdAt,
+  });
   final String id;
   final String title;
   final List<CartLine> lines;
@@ -120,7 +136,9 @@ class HeldBill {
       data = const [];
     }
     final items = data is List ? data : asMap(data)['items'];
-    final discount = data is Map && asString(data['discountType']) != 'percent' ? asDouble(data['discountValue']) : 0.0;
+    final discount = data is Map && asString(data['discountType']) != 'percent'
+        ? asDouble(data['discountValue'])
+        : 0.0;
     return HeldBill(
       id: asString(j['id']),
       title: asString(j['title'], 'Held bill'),
@@ -130,16 +148,20 @@ class HeldBill {
       lines: [
         for (final row in asMapList(items))
           if (asString(pick(row, 'product.id')).isNotEmpty)
-            CartLine(product: Product.fromJson(asMap(row['product'])), quantity: asDouble(row['quantity'], 1)),
+            CartLine(
+              product: Product.fromJson(asMap(row['product'])),
+              quantity: asDouble(row['quantity'], 1),
+            ),
       ],
     );
   }
 
-  static String encode(List<CartLine> lines, {double discount = 0}) => jsonEncode({
-    'items': [for (final l in lines) l.toDraftJson()],
-    if (discount > 0) 'discountType': 'amount',
-    if (discount > 0) 'discountValue': discount.toString(),
-  });
+  static String encode(List<CartLine> lines, {double discount = 0}) =>
+      jsonEncode({
+        'items': [for (final l in lines) l.toDraftJson()],
+        if (discount > 0) 'discountType': 'amount',
+        if (discount > 0) 'discountValue': discount.toString(),
+      });
 }
 
 /// One tender in a (possibly split) POS payment.
@@ -149,9 +171,17 @@ class Tender {
   double amount;
   String? bankAccountId;
 
-  JsonMap toJson() => {'mode': mode, 'amount': amount, 'bank_account_id': mode == 'cash' ? null : bankAccountId};
+  JsonMap toJson() => {
+    'mode': mode,
+    'amount': amount,
+    'bank_account_id': mode == 'cash' ? null : bankAccountId,
+  };
 }
 
 /// Totals for the cart: invoice rule with whole-rupee rounding for POS.
 InvoiceTotals posTotals(List<CartLine> lines, {double discount = 0}) =>
-    InvoiceTotals.compute([for (final l in lines) l.toLineItem()], invoiceDiscount: discount, pos: true);
+    InvoiceTotals.compute(
+      [for (final l in lines) l.toLineItem()],
+      invoiceDiscount: discount,
+      pos: true,
+    );

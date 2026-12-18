@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/utils/formatters.dart';
+import 'motion.dart';
 
 /// Titled group of form fields.
 class FormSection extends StatelessWidget {
@@ -94,11 +95,13 @@ class NumberField extends StatelessWidget {
     this.helper,
     this.autofocus = false,
     this.textInputAction,
+    this.readOnly = false,
   });
 
   final TextEditingController controller;
   final String label;
   final bool money;
+  final bool readOnly;
   final String? suffix;
   final String? helper;
   final FormFieldValidator<String>? validator;
@@ -117,6 +120,7 @@ class NumberField extends StatelessWidget {
     return TextFormField(
       controller: controller,
       autofocus: autofocus,
+      readOnly: readOnly,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       inputFormatters: [_decimal],
       textInputAction: textInputAction ?? TextInputAction.next,
@@ -255,10 +259,26 @@ class SaveBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: context.colors.surface,
-      elevation: 8,
-      shadowColor: Colors.black26,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.colors.surface,
+        border: Border(
+          top: BorderSide(
+            color: context.colors.outlineVariant.withValues(alpha: 0.7),
+            width: 0.6,
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (dark ? Colors.black : Brand.crimson900).withValues(
+              alpha: dark ? 0.4 : 0.07,
+            ),
+            blurRadius: 24,
+            offset: const Offset(0, -6),
+          ),
+        ],
+      ),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -275,17 +295,11 @@ class SaveBar extends StatelessWidget {
                 const SizedBox(width: Spacing.md),
               ],
               Expanded(
-                child: FilledButton(
-                  onPressed: busy ? null : onPressed,
-                  child: busy
-                      ? const SizedBox.square(
-                          dimension: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.4,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(label),
+                child: GradientButton(
+                  onPressed: onPressed,
+                  busy: busy,
+                  height: 52,
+                  child: Text(label),
                 ),
               ),
             ],

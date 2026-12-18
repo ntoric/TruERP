@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/theme/app_theme.dart';
@@ -37,12 +38,14 @@ class _PaymentsInScreenState extends ConsumerState<PaymentsInScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Payments received')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-payment-in',
-        onPressed: () => context.push('/payments-in/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Receive payment'),
-      ),
+      floatingActionButton: ref.canOpen('/payments-in/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-payment-in',
+              onPressed: () => context.push('/payments-in/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Receive payment'),
+            )
+          : null,
       body: ContentWidth(
         maxWidth: 900,
         child: PagedListView<PaymentIn>(
@@ -235,7 +238,7 @@ class _PaymentSheet extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (p.invoiceId != null) ...[
+                if (p.invoiceId != null && ref.canOpen('/invoices')) ...[
                   const SizedBox(width: Spacing.sm),
                   Expanded(
                     child: OutlinedButton.icon(
@@ -250,7 +253,8 @@ class _PaymentSheet extends ConsumerWidget {
                 ],
               ],
             ),
-            if (!p.isCancelled) ...[
+            if (!p.isCancelled &&
+                ref.canAny(const ['payments.update', 'payments.delete'])) ...[
               const SizedBox(height: Spacing.sm),
               TextButton.icon(
                 style: TextButton.styleFrom(

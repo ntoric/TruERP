@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/sales_docs.dart';
 import '../../../core/theme/app_theme.dart';
@@ -33,15 +34,22 @@ class _State extends ConsumerState<DiscountsScreen> {
   String? _type;
   String _q = '';
 
-  String? _route(DiscountTxn t) => switch (t.type) {
-    'sale_invoice' => '/invoices/${t.id}',
-    'estimate' => '/estimates/${t.id}',
-    'purchase_bill' => '/purchases/${t.id}',
-    _ => null,
-  };
+  /// The discounted document, when the role can open it.
+  String? _route(DiscountTxn t) {
+    final route = switch (t.type) {
+      'sale_invoice' => '/invoices/${t.id}',
+      'estimate' => '/estimates/${t.id}',
+      'purchase_bill' => '/purchases/${t.id}',
+      _ => null,
+    };
+    final user = ref.read(currentUserProvider);
+    return route != null && (user?.canOpen(route) ?? false) ? route : null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Rows link to documents only when the role can open them.
+    ref.watch(currentUserProvider);
     final rev = ref.watch(dataRevisionProvider);
     final store = ref.watch(activeStoreIdProvider);
     final total = ref.watch(_totalProvider((_type, _q))).asData?.value;

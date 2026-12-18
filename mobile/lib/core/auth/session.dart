@@ -31,6 +31,7 @@ class AppUser {
     this.mustChangePassword = false,
     this.twoFactorEnabled = false,
     this.businessName = '',
+    this.permissions,
   });
 
   final String id;
@@ -43,9 +44,15 @@ class AppUser {
   final bool twoFactorEnabled;
   final String businessName;
 
+  /// Permission keys from the profile; null when the backend didn't send them.
+  final Set<String>? permissions;
+
+  /// True when the user holds the permission. The API enforces the same, so
+  /// when the list wasn't sent everything shows (like the web app).
+  bool can(String key) => isSuperAdmin || (permissions?.contains(key) ?? true);
+
   /// Mirrors `frontend/lib/roles.ts`.
   bool get isSuperAdmin => role == 'super_admin' || role == 'owner';
-  bool get canManageUsers => isSuperAdmin || role == 'admin';
 
   String get roleLabel => switch (role) {
     'owner' || 'super_admin' => 'Super Admin',
@@ -79,6 +86,10 @@ class AppUser {
     mustChangePassword: asBool(j['must_change_password']),
     twoFactorEnabled: asBool(j['two_factor_enabled']),
     businessName: asString(pick(j, 'business.name')),
+    permissions: switch (j['permissions']) {
+      final List<dynamic> keys => keys.whereType<String>().toSet(),
+      _ => null,
+    },
   );
 }
 

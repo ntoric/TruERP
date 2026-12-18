@@ -56,6 +56,7 @@ import '../../features/sales_docs/ui/estimates_screens.dart';
 import '../../features/sales_docs/ui/returns_screens.dart';
 import '../../features/shell/responsive_shell.dart';
 import '../../features/shell/splash_screen.dart';
+import '../auth/permissions.dart';
 import '../auth/session_controller.dart';
 
 final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
@@ -94,6 +95,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc == '/change-password') {
         return '/home';
       }
+      // Screens the role can't open (deep links, stale back stacks).
+      if (!s.user.canOpen(loc)) return '/home';
       return null;
     },
     routes: [

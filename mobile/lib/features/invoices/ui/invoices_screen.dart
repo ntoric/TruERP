@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/invoice.dart';
 import '../../../core/theme/app_theme.dart';
@@ -147,7 +148,11 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
         message: _status == null && _q.isEmpty && _range == null
             ? 'Create your first invoice to start tracking sales.'
             : null,
-        action: _status == null && _q.isEmpty && _range == null
+        action:
+            _status == null &&
+                _q.isEmpty &&
+                _range == null &&
+                ref.canOpen('/invoices/new')
             ? FilledButton.icon(
                 onPressed: () => context.push('/invoices/new'),
                 icon: const Icon(Icons.add_rounded),
@@ -167,7 +172,7 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
         title: Text(widget.isTab ? 'Sales' : 'Invoices'),
         automaticallyImplyLeading: !widget.isTab,
         actions: [
-          if (widget.isTab)
+          if (widget.isTab && ref.canOpen('/payments-in'))
             IconButton(
               tooltip: 'Payments received',
               icon: const Icon(Icons.call_received_rounded),
@@ -176,12 +181,14 @@ class _InvoicesScreenState extends ConsumerState<InvoicesScreen> {
           if (widget.isTab) const AccountButton(),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-invoice',
-        onPressed: () => context.push('/invoices/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New invoice'),
-      ),
+      floatingActionButton: ref.canOpen('/invoices/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-invoice',
+              onPressed: () => context.push('/invoices/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New invoice'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null
@@ -249,7 +256,7 @@ class InvoiceTile extends StatelessWidget {
     this.selected = false,
   });
   final Invoice invoice;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool selected;
 
   @override

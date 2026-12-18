@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/expense.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/theme/app_theme.dart';
@@ -50,16 +51,18 @@ class ExpenseDetailScreen extends ConsumerWidget {
         title: Text(e?.number.isNotEmpty == true ? e!.number : 'Expense'),
         actions: [
           if (e != null && !e.isCancelled) ...[
-            IconButton(
-              tooltip: 'Edit',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => context.push('/expenses/${e.id}/edit'),
-            ),
-            IconButton(
-              tooltip: 'Cancel expense',
-              icon: const Icon(Icons.block_rounded),
-              onPressed: () => _cancel(context, ref, e),
-            ),
+            if (ref.can('expenses.update'))
+              IconButton(
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => context.push('/expenses/${e.id}/edit'),
+              ),
+            if (ref.canAny(const ['expenses.update', 'expenses.delete']))
+              IconButton(
+                tooltip: 'Cancel expense',
+                icon: const Icon(Icons.block_rounded),
+                onPressed: () => _cancel(context, ref, e),
+              ),
           ],
         ],
       ),

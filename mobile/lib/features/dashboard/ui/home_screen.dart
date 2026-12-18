@@ -4,14 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/router/modules.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/common.dart';
+import '../../../shared/widgets/motion.dart';
+import '../../hr/data/my_work_repository.dart';
+import '../../hr/ui/my_attendance_card.dart';
 import '../../invoices/ui/invoices_screen.dart';
-import '../../more/more_screen.dart';
 import '../../payments/ui/payments_in_screen.dart';
 import '../../shell/account_sheet.dart';
 import '../data/dashboard_repository.dart';
@@ -34,6 +37,7 @@ class HomeScreen extends ConsumerWidget {
     ref.invalidate(recentInvoicesProvider);
     ref.invalidate(recentPaymentsProvider);
     ref.invalidate(topPartiesProvider);
+    ref.invalidate(myWorkProvider);
     await ref
         .read(dashboardStatsProvider.future)
         .catchError((_) => const DashboardStats());
@@ -46,6 +50,18 @@ class HomeScreen extends ConsumerWidget {
     final store = session?.activeStore;
     final canSwitch = session?.canSwitchStores ?? false;
     final wide = MediaQuery.sizeOf(context).width >= Breakpoints.expanded;
+    final dash = ref.can('dashboard.read');
+    // Without this the API zeroes every money figure on the dashboard.
+    final financials = ref.can('dashboard.financials');
+    final chart = ref.can('reports.read');
+    final topCustomers = financials || chart;
+    final quick = _QuickActions.visible(ref).isNotEmpty;
+    final canInvoice = ref.canOpen('/invoices/new');
+    // Staff mark their own attendance first thing, so it leads the screen.
+    final attendance = MyAttendanceCard.shows(
+      user,
+      ref.watch(myWorkProvider).asData?.value,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -58,7 +74,7 @@ class HomeScreen extends ConsumerWidget {
             children: [
               Text(
                 '${_greeting()}, ${user?.name.split(' ').first ?? ''}',
-                style: context.text.titleMedium,
+                style: context.text.titleLarge?.copyWith(fontSize: 19),
               ),
               if (store != null)
                 Row(
@@ -90,12 +106,14 @@ class HomeScreen extends ConsumerWidget {
         ),
         actions: const [AccountButton()],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'home-new-invoice',
-        onPressed: () => context.push('/invoices/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New invoice'),
-      ),
+      floatingActionButton: canInvoice
+          ? FloatingActionButton.extended(
+              heroTag: 'home-new-invoice',
+              onPressed: () => context.push('/invoices/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New invoice'),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: () => _refresh(ref),
         child: ListView(
@@ -111,11 +129,17 @@ class HomeScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _PeriodBar(),
-                  const SizedBox(height: Spacing.md),
-                  const _Kpis(),
-                  const SizedBox(height: Spacing.lg),
-                  if (wide)
+                  const MyAttendanceCard(),
+                  if (attendance) const SizedBox(height: Spacing.lg),
+                  if (dash && financials) ...[
+                    const FadeSlideIn(child: _Hero()),
+                    const SizedBox(height: Spacing.lg),
+                  ],
+                  if (dash) ...[
+                    const FadeSlideIn(index: 2, child: _Kpis()),
+                    const SizedBox(height: Spacing.lg),
+                  ],
+                  if (wide && quick && chart)
                     const Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -124,28 +148,40 @@ class HomeScreen extends ConsumerWidget {
                         Expanded(flex: 2, child: _QuickActions()),
                       ],
                     )
-                  else ...[
-                    const _QuickActions(),
-                    const SizedBox(height: Spacing.lg),
-                    const _SalesChart(),
+                  else if (quick || chart) ...[
+                    if (quick)
+                      const FadeSlideIn(index: 4, child: _QuickActions()),
+                    if (quick && chart) const SizedBox(height: Spacing.lg),
+                    if (chart)
+                      const FadeSlideIn(index: 6, child: _SalesChart()),
                   ],
-                  const SizedBox(height: Spacing.lg),
-                  if (MediaQuery.sizeOf(context).width >= Breakpoints.compact)
-                    const Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: _RecentInvoices()),
-                        SizedBox(width: Spacing.lg),
-                        Expanded(child: _RecentPayments()),
-                      ],
-                    )
-                  else ...[
-                    const _RecentInvoices(),
+                  if (quick || chart) const SizedBox(height: Spacing.lg),
+                  if (dash) ...[
+                    if (MediaQuery.sizeOf(context).width >= Breakpoints.compact)
+                      const Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _RecentInvoices()),
+                          SizedBox(width: Spacing.lg),
+                          Expanded(child: _RecentPayments()),
+                        ],
+                      )
+                    else ...[
+                      const FadeSlideIn(index: 7, child: _RecentInvoices()),
+                      const SizedBox(height: Spacing.lg),
+                      const FadeSlideIn(index: 8, child: _RecentPayments()),
+                    ],
                     const SizedBox(height: Spacing.lg),
-                    const _RecentPayments(),
                   ],
-                  const SizedBox(height: Spacing.lg),
-                  const _TopCustomers(),
+                  if (topCustomers) const _TopCustomers(),
+                  if (!dash && !quick && !chart && !attendance)
+                    const EmptyState(
+                      icon: Icons.lock_outline_rounded,
+                      title: 'Nothing to show here yet',
+                      message:
+                          'Your role has no dashboard access. Open your '
+                          'modules from More, or ask an admin for access.',
+                    ),
                 ],
               ),
             ),
@@ -156,25 +192,258 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-class _PeriodBar extends ConsumerWidget {
-  const _PeriodBar();
+/// Brand-gradient hero: period switcher, headline sales figure that counts
+/// up, and received / to-collect split with a collection progress bar.
+class _Hero extends ConsumerWidget {
+  const _Hero();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final period = ref.watch(dashPeriodProvider);
+    final s = ref.watch(dashboardStatsProvider).asData?.value;
+    final sales = s?.totalSales ?? 0;
+    final paid = s?.totalSalesPaid ?? 0;
+    final ratio = sales <= 0 ? 0.0 : (paid / sales).clamp(0.0, 1.0);
+    const onBrand = Colors.white;
+    final soft = Colors.white.withValues(alpha: 0.78);
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: Brand.heroGradient,
+        borderRadius: BorderRadius.circular(Radii.sheet),
+        boxShadow: Shadows.accent(),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          const Positioned.fill(child: GlowOrbs()),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Spacing.lg + 2,
+              Spacing.lg,
+              Spacing.lg + 2,
+              Spacing.lg + 2,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _GlassPeriodBar(selected: period),
+                const SizedBox(height: Spacing.lg + 4),
+                Text(
+                  'Total sales · ${period.label.toLowerCase()}',
+                  style: context.text.labelLarge?.copyWith(color: soft),
+                ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedNumber(
+                    value: sales,
+                    format: moneyShort,
+                    style: context.text.displaySmall?.copyWith(
+                      color: onBrand,
+                      fontSize: 36,
+                    ),
+                  ),
+                ),
+                if (s != null)
+                  Text(
+                    '${number(s.totalInvoices)} invoices',
+                    style: context.text.bodySmall?.copyWith(color: soft),
+                  ),
+                const SizedBox(height: Spacing.lg),
+                // Collection progress.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  child: Stack(
+                    children: [
+                      Container(
+                        height: 6,
+                        color: Colors.white.withValues(alpha: 0.22),
+                      ),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: ratio),
+                        duration: Motion.countUp,
+                        curve: Curves.easeOutExpo,
+                        builder: (_, v, __) => FractionallySizedBox(
+                          widthFactor: v,
+                          child: Container(height: 6, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: Spacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _HeroStat(
+                        label: 'Received',
+                        value: paid,
+                        dot: Colors.white,
+                        onTap: _pushIf(context, ref, '/payments-in'),
+                      ),
+                    ),
+                    const SizedBox(width: Spacing.sm),
+                    Expanded(
+                      child: _HeroStat(
+                        label: 'To collect',
+                        value: s?.pendingAmount ?? 0,
+                        dot: Colors.white.withValues(alpha: 0.35),
+                        caption: (s?.overdueInvoices ?? 0) > 0
+                            ? '${s!.overdueInvoices} overdue'
+                            : null,
+                        onTap: _pushIf(
+                          context,
+                          ref,
+                          '/parties?balance=to_collect',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GlassPeriodBar extends ConsumerWidget {
+  const _GlassPeriodBar({required this.selected});
+  final DashPeriod selected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
       child: Row(
         children: [
           for (final p in DashPeriod.values) ...[
-            ChoiceChip(
-              label: Text(p.label),
-              selected: p == period,
-              onSelected: (_) => ref.read(dashPeriodProvider.notifier).set(p),
+            Pressable(
+              onTap: () => ref.read(dashPeriodProvider.notifier).set(p),
+              scale: 0.94,
+              child: AnimatedContainer(
+                duration: Motion.medium,
+                curve: Motion.ease,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: p == selected
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  border: Border.all(
+                    color: Colors.white.withValues(
+                      alpha: p == selected ? 1 : 0.22,
+                    ),
+                  ),
+                ),
+                child: AnimatedDefaultTextStyle(
+                  duration: Motion.medium,
+                  style: context.text.labelMedium!.copyWith(
+                    color: p == selected ? Brand.crimson700 : Colors.white,
+                    fontWeight: p == selected
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                  child: Text(p.label),
+                ),
+              ),
             ),
             const SizedBox(width: Spacing.sm),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    required this.label,
+    required this.value,
+    required this.dot,
+    required this.onTap,
+    this.caption,
+  });
+  final String label;
+  final double value;
+  final Color dot;
+  final String? caption;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final soft = Colors.white.withValues(alpha: 0.78);
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(Spacing.md),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(Radii.control + 2),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: dot,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: context.text.labelMedium?.copyWith(color: soft),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_outward_rounded,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.7),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: AnimatedNumber(
+                value: value,
+                format: moneyShort,
+                style: context.text.titleMedium?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 17,
+                ),
+              ),
+            ),
+            if (caption != null)
+              Text(
+                caption!,
+                style: context.text.labelSmall?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -205,56 +474,45 @@ class _Kpis extends ConsumerWidget {
         ),
       ),
       data: (s) {
+        final fin = ref.can('dashboard.financials');
         final pendingCaption = s.overdueInvoices > 0
             ? '${s.overdueInvoices} overdue'
             : null;
         return _grid(context, cols, [
           StatTile(
-            label: 'Sales',
-            value: moneyShort(s.totalSales),
-            icon: Icons.trending_up_rounded,
-            accent: salesAccent,
-            caption: '${number(s.totalInvoices)} invoices',
-            onTap: () => context.push('/invoices'),
-          ),
-          StatTile(
-            label: 'Received',
-            value: moneyShort(s.totalSalesPaid),
-            icon: Icons.call_received_rounded,
-            accent: StatusColors.success,
-            onTap: () => context.push('/payments-in'),
-          ),
-          StatTile(
-            label: 'To collect',
-            value: moneyShort(s.pendingAmount),
-            icon: Icons.hourglass_bottom_rounded,
-            accent: StatusColors.danger,
-            caption: pendingCaption,
-            onTap: () => context.push('/parties?balance=to_collect'),
-          ),
-          StatTile(
             label: 'Today',
-            value: moneyShort(s.todaySales),
+            value: fin ? moneyShort(s.todaySales) : number(s.todayInvoices),
             icon: Icons.today_rounded,
             accent: paymentsAccent,
-            caption: '${number(s.todayInvoices)} invoices',
+            caption: fin ? '${number(s.todayInvoices)} invoices' : 'invoices',
+            onTap: _pushIf(context, ref, '/invoices'),
+          ),
+          StatTile(
+            label: 'Overdue invoices',
+            value: number(s.overdueInvoices),
+            icon: Icons.schedule_rounded,
+            accent: s.overdueInvoices > 0
+                ? StatusColors.danger
+                : StatusColors.neutral,
+            caption: pendingCaption == null ? 'All on time' : 'Follow up',
+            onTap: _pushIf(context, ref, '/parties?balance=to_collect'),
           ),
           StatTile(
             label: 'Customers',
             value: number(s.totalCustomers),
             icon: Icons.groups_rounded,
             accent: const Color(0xFF7C3AED),
-            onTap: () => context.push('/parties?type=customer'),
+            onTap: _pushIf(context, ref, '/parties?type=customer'),
           ),
           StatTile(
             label: 'Low stock items',
             value: number(s.lowStockProducts),
-            icon: Icons.warning_amber_rounded,
+            icon: Icons.inventory_2_rounded,
             accent: s.lowStockProducts > 0
                 ? StatusColors.warning
                 : StatusColors.neutral,
             caption: '${number(s.totalProducts)} products',
-            onTap: () => context.push('/products'),
+            onTap: _pushIf(context, ref, '/products'),
           ),
         ]);
       },
@@ -269,17 +527,12 @@ class _TilePlaceholder extends StatelessWidget {
   const _TilePlaceholder();
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: SizedBox(
-      height: 110,
-      child: Center(
-        child: SizedBox.square(
-          dimension: 20,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: context.colors.outline,
-          ),
-        ),
+  Widget build(BuildContext context) => Shimmer(
+    child: Container(
+      height: 128,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(Radii.card),
       ),
     ),
   );
@@ -318,9 +571,10 @@ class _SalesChart extends ConsumerWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  money(total),
-                  style: context.text.titleMedium?.copyWith(
+                AnimatedNumber(
+                  value: total,
+                  format: money,
+                  style: context.text.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -377,12 +631,14 @@ class _SalesChart extends ConsumerWidget {
                       ),
                       barTouchData: BarTouchData(
                         touchTooltipData: BarTouchTooltipData(
-                          getTooltipColor: (_) => context.colors.inverseSurface,
+                          getTooltipColor: (_) => const Color(0xFF241A1C),
+                          tooltipBorderRadius: BorderRadius.circular(10),
                           getTooltipItem: (group, _, rod, __) => BarTooltipItem(
                             '${dateShort(points[group.x].date)}\n${money(rod.toY)}',
-                            TextStyle(
-                              color: context.colors.onInverseSurface,
+                            const TextStyle(
+                              color: Colors.white,
                               fontSize: 12,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -394,12 +650,19 @@ class _SalesChart extends ConsumerWidget {
                             barRods: [
                               BarChartRodData(
                                 toY: p.sales,
-                                width: 6,
-                                color: i == points.length - 1
-                                    ? color
-                                    : color.withValues(alpha: 0.55),
+                                width: 7,
+                                gradient: LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  colors: i == points.length - 1
+                                      ? [Brand.crimson700, Brand.crimson500]
+                                      : [
+                                          color.withValues(alpha: 0.35),
+                                          color.withValues(alpha: 0.7),
+                                        ],
+                                ),
                                 borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(3),
+                                  top: Radius.circular(4),
                                 ),
                               ),
                             ],
@@ -417,11 +680,11 @@ class _SalesChart extends ConsumerWidget {
   }
 }
 
-class _QuickActions extends StatelessWidget {
+class _QuickActions extends ConsumerWidget {
   const _QuickActions();
 
-  @override
-  Widget build(BuildContext context) {
+  /// The actions and modules this role can open.
+  static List<(String, IconData, Color, String)> visible(WidgetRef ref) {
     final actions = <(String, IconData, Color, String)>[
       ('New invoice', Icons.receipt_long_rounded, salesAccent, '/invoices/new'),
       (
@@ -449,18 +712,30 @@ class _QuickActions extends StatelessWidget {
       'purchase-bills',
       'cash-bank',
       'reports',
-    ].map(moduleById).whereType<AppModule>().toList();
+    ].map(moduleById).whereType<AppModule>();
+    final user = ref.watch(currentUserProvider);
+    return [
+      for (final a in actions)
+        if (user?.canOpen(a.$4) ?? false) a,
+      for (final m in modules)
+        if (m.visibleTo(user))
+          (m.name, m.icon, groupOf(m.id)!.accent, m.target),
+    ];
+  }
 
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final items = visible(ref);
     Widget tile(String label, IconData icon, Color color, VoidCallback onTap) =>
-        InkWell(
-          borderRadius: BorderRadius.circular(Radii.control),
+        Pressable(
           onTap: onTap,
+          scale: 0.92,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: Spacing.xs),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                IconBadge(icon, color: color, size: 46),
+                IconBadge(icon, color: color, size: 50),
                 const SizedBox(height: 6),
                 Text(
                   label,
@@ -469,6 +744,7 @@ class _QuickActions extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: context.text.labelSmall?.copyWith(
                     color: context.colors.onSurface,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
@@ -482,15 +758,8 @@ class _QuickActions extends StatelessWidget {
         columns: 4,
         spacing: Spacing.xs,
         children: [
-          for (final (label, icon, color, route) in actions)
+          for (final (label, icon, color, route) in items)
             tile(label, icon, color, () => context.push(route)),
-          for (final m in modules)
-            tile(
-              m.name,
-              m.icon,
-              groupOf(m.id)!.accent,
-              () => openModule(context, m),
-            ),
         ],
       ),
     );
@@ -503,12 +772,15 @@ class _RecentInvoices extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(recentInvoicesProvider);
+    final open = ref.canOpen('/invoices');
     return SectionCard(
       title: 'Recent invoices',
-      trailing: TextButton(
-        onPressed: () => context.push('/invoices'),
-        child: const Text('See all'),
-      ),
+      trailing: open
+          ? TextButton(
+              onPressed: () => context.push('/invoices'),
+              child: const Text('See all'),
+            )
+          : null,
       padding: const EdgeInsets.only(bottom: Spacing.sm),
       child: async.when(
         loading: () => const Padding(
@@ -529,7 +801,9 @@ class _RecentInvoices extends ConsumerWidget {
                   for (final inv in list)
                     InvoiceTile(
                       invoice: inv,
-                      onTap: () => context.push('/invoices/${inv.id}'),
+                      onTap: open
+                          ? () => context.push('/invoices/${inv.id}')
+                          : null,
                     ),
                 ],
               ),
@@ -546,10 +820,12 @@ class _RecentPayments extends ConsumerWidget {
     final async = ref.watch(recentPaymentsProvider);
     return SectionCard(
       title: 'Recent payments',
-      trailing: TextButton(
-        onPressed: () => context.push('/payments-in'),
-        child: const Text('See all'),
-      ),
+      trailing: ref.canOpen('/payments-in')
+          ? TextButton(
+              onPressed: () => context.push('/payments-in'),
+              child: const Text('See all'),
+            )
+          : null,
       padding: const EdgeInsets.only(bottom: Spacing.sm),
       child: async.when(
         loading: () => const Padding(
@@ -585,6 +861,7 @@ class _TopCustomers extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(topPartiesProvider);
+    final open = ref.canOpen('/parties');
     return async.maybeWhen(
       data: (list) => list.isEmpty
           ? const SizedBox.shrink()
@@ -595,7 +872,7 @@ class _TopCustomers extends ConsumerWidget {
                 children: [
                   for (final (i, t) in list.take(5).indexed)
                     ListTile(
-                      onTap: t.id.isEmpty
+                      onTap: t.id.isEmpty || !open
                           ? null
                           : () => context.push('/parties/${t.id}'),
                       leading: InitialsAvatar(t.name),
@@ -630,3 +907,8 @@ class _TopCustomers extends ConsumerWidget {
     );
   }
 }
+
+/// Tap handler that opens [location], or null (not tappable) when the role
+/// can't open it.
+VoidCallback? _pushIf(BuildContext context, WidgetRef ref, String location) =>
+    ref.canOpen(location) ? () => context.push(location) : null;

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/json.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/reports.dart';
 import '../../../core/theme/app_theme.dart';
@@ -48,6 +49,7 @@ class _StockState extends ConsumerState<StockReportScreen> {
         actions: [
           ExportMenu(
             exports: ReportExports.stock,
+            requires: const ['products.cost_price'],
             query: _p.toQuery(),
             baseName: 'Stock_Report',
           ),
@@ -121,7 +123,9 @@ class _StockState extends ConsumerState<StockReportScreen> {
                                   dense: true,
                                   onTap: l.productId.isEmpty
                                       ? null
-                                      : () => context.push(
+                                      : _pushIf(
+                                          context,
+                                          ref,
                                           '/products/${l.productId}',
                                         ),
                                   title: Text(
@@ -282,7 +286,9 @@ class _PbState extends ConsumerState<PartyBalanceReportScreen> {
                                   dense: true,
                                   onTap: l.partyId.isEmpty
                                       ? null
-                                      : () => context.push(
+                                      : _pushIf(
+                                          context,
+                                          ref,
                                           '/parties/${l.partyId}',
                                         ),
                                   leading: InitialsAvatar(l.name, size: 34),
@@ -420,7 +426,7 @@ class OutstandingScreen extends ConsumerWidget {
                         dense: true,
                         onTap: p.id.isEmpty
                             ? null
-                            : () => context.push('/parties/${p.id}'),
+                            : _pushIf(context, ref, '/parties/${p.id}'),
                         leading: InitialsAvatar(p.name, size: 34),
                         title: Text(
                           p.name,
@@ -448,7 +454,7 @@ class OutstandingScreen extends ConsumerWidget {
                     for (final i in r.invoices.take(50))
                       ListTile(
                         dense: true,
-                        onTap: () => context.push('/invoices/${i.id}'),
+                        onTap: _pushIf(context, ref, '/invoices/${i.id}'),
                         title: Text(
                           i.partyName,
                           maxLines: 1,
@@ -576,7 +582,9 @@ class _RankState extends ConsumerState<RankReportScreen> {
                                       row.id.isEmpty ||
                                           widget.kind == RankKind.categories
                                       ? null
-                                      : () => context.push(
+                                      : _pushIf(
+                                          context,
+                                          ref,
                                           widget.kind == RankKind.customers
                                               ? '/parties/${row.id}'
                                               : '/products/${row.id}',
@@ -813,3 +821,8 @@ class _PayState extends ConsumerState<PaymentsAnalyticsScreen> {
 }
 
 String modeName(String code) => code.isEmpty ? 'Unspecified' : titleCase(code);
+
+/// Tap handler that opens [location], or null (not tappable) when the role
+/// can't open it.
+VoidCallback? _pushIf(BuildContext context, WidgetRef ref, String location) =>
+    ref.canOpen(location) ? () => context.push(location) : null;

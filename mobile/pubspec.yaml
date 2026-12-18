@@ -49,6 +49,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   mobile_scanner: ^7.5.0
+  package_info_plus: ^9.0.1
 
 dev_dependencies:
   flutter_test:
@@ -115,7 +116,7 @@ flutter_launcher_icons:
   ios: true
   image_path: assets/branding/app_icon.png
   remove_alpha_ios: true
-  adaptive_icon_background: "#111111"
+  adaptive_icon_background: "#D4031A"
   adaptive_icon_foreground: assets/branding/app_icon_foreground.png
   # The foreground image is already padded to the adaptive-icon safe zone.
   adaptive_icon_foreground_inset: 0
@@ -131,10 +132,10 @@ flutter_native_splash:
   image_dark: assets/branding/splash_logo.png
   android_12:
     image: assets/branding/splash_android12.png
-    icon_background_color: "#111111"
+    icon_background_color: "#D4031A"
     color: "#F4F4F5"
     image_dark: assets/branding/splash_android12.png
-    icon_background_color_dark: "#111111"
+    icon_background_color_dark: "#D4031A"
     color_dark: "#0B0A0B"
   ios: true
   android: true

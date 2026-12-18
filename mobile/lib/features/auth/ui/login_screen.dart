@@ -10,6 +10,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/validators.dart';
 import '../../../shared/widgets/common.dart';
+import '../../../shared/widgets/motion.dart';
 import 'auth_layout.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -141,17 +142,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ],
               if (_error != null) ErrorBanner(_error!),
               const SizedBox(height: Spacing.sm),
-              FilledButton(
-                onPressed: _busy ? null : _submit,
-                child: _busy
-                    ? const SizedBox.square(
-                        dimension: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(_needs2fa ? 'Verify' : 'Sign in'),
+              GradientButton(
+                onPressed: _submit,
+                busy: _busy,
+                icon: Icon(
+                  _needs2fa ? Icons.verified_user_rounded : Icons.login_rounded,
+                ),
+                child: Text(_needs2fa ? 'Verify' : 'Sign in'),
               ),
               if (_needs2fa)
                 TextButton(

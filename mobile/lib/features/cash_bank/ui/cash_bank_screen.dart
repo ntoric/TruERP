@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/money.dart';
 import '../../../core/models/payment.dart';
@@ -56,14 +57,15 @@ class CashBankScreen extends ConsumerWidget {
             icon: const Icon(Icons.receipt_long_outlined),
             onPressed: () => context.push('/cash-bank/transactions'),
           ),
-          IconButton(
-            tooltip: 'Payment routing',
-            icon: const Icon(Icons.alt_route_rounded),
-            onPressed: () => context.push('/cash-bank/routing'),
-          ),
+          if (ref.canOpen('/cash-bank/routing'))
+            IconButton(
+              tooltip: 'Payment routing',
+              icon: const Icon(Icons.alt_route_rounded),
+              onPressed: () => context.push('/cash-bank/routing'),
+            ),
         ],
       ),
-      floatingActionButton: s == null
+      floatingActionButton: s == null || !ref.can('cash_bank.manage')
           ? null
           : FloatingActionButton.extended(
               heroTag: 'money-move',
@@ -111,6 +113,7 @@ class _Body extends ConsumerWidget {
     final recent = ref.watch(_recentProvider);
     final active = s.accounts.where((a) => a.isActive).toList();
     final inactive = s.accounts.where((a) => !a.isActive).toList();
+    final manage = ref.can('cash_bank.manage');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -156,56 +159,60 @@ class _Body extends ConsumerWidget {
             ),
           ),
         ),
-        const SizedBox(height: Spacing.md),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () => showMoneyMoveSheet(
-                  context,
-                  kind: MoneyMove.add,
-                  accounts: s.accounts,
+        if (manage) ...[
+          const SizedBox(height: Spacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => showMoneyMoveSheet(
+                    context,
+                    kind: MoneyMove.add,
+                    accounts: s.accounts,
+                  ),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Add'),
                 ),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Add'),
               ),
-            ),
-            const SizedBox(width: Spacing.sm),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () => showMoneyMoveSheet(
-                  context,
-                  kind: MoneyMove.reduce,
-                  accounts: s.accounts,
+              const SizedBox(width: Spacing.sm),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => showMoneyMoveSheet(
+                    context,
+                    kind: MoneyMove.reduce,
+                    accounts: s.accounts,
+                  ),
+                  icon: const Icon(Icons.remove_rounded),
+                  label: const Text('Reduce'),
                 ),
-                icon: const Icon(Icons.remove_rounded),
-                label: const Text('Reduce'),
               ),
-            ),
-            const SizedBox(width: Spacing.sm),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: active.length < 2
-                    ? null
-                    : () => showMoneyMoveSheet(
-                        context,
-                        kind: MoneyMove.transfer,
-                        accounts: s.accounts,
-                      ),
-                icon: const Icon(Icons.swap_horiz_rounded),
-                label: const Text('Transfer'),
+              const SizedBox(width: Spacing.sm),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: active.length < 2
+                      ? null
+                      : () => showMoneyMoveSheet(
+                          context,
+                          kind: MoneyMove.transfer,
+                          accounts: s.accounts,
+                        ),
+                  icon: const Icon(Icons.swap_horiz_rounded),
+                  label: const Text('Transfer'),
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
         const SizedBox(height: Spacing.lg),
         SectionCard(
           title: 'Accounts',
-          trailing: TextButton.icon(
-            onPressed: () => context.push('/cash-bank/accounts/new'),
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Bank account'),
-          ),
+          trailing: !manage
+              ? null
+              : TextButton.icon(
+                  onPressed: () => context.push('/cash-bank/accounts/new'),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Bank account'),
+                ),
           padding: const EdgeInsets.only(bottom: Spacing.sm),
           child: Column(
             children: [
@@ -428,7 +435,8 @@ class _TxnState extends ConsumerState<CashTransactionsScreen> {
   }
 }
 
-/// Paged transaction list; super admins can long-press manual entries to delete.
+/// Paged transaction list; people with `cash_bank.delete` can long-press manual
+/// entries to delete.
 class _TxnList extends ConsumerWidget {
   const _TxnList({
     required this.fetch,
@@ -465,7 +473,8 @@ class _TxnList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final superAdmin = ref.watch(currentUserProvider)?.isSuperAdmin ?? false;
+    final canDelete =
+        ref.watch(currentUserProvider)?.can('cash_bank.delete') ?? false;
     return PagedListView<CashTransaction>(
       resetKey: resetKey,
       fetch: fetch,
@@ -481,9 +490,7 @@ class _TxnList extends ConsumerWidget {
         subtitle: txnSubtitle(t, showWhere: accountId == null),
         // Only hand-entered movements; linked ones belong to their document.
         onLongPress:
-            superAdmin &&
-                !t.isLinked &&
-                const {'add', 'reduce'}.contains(t.type)
+            canDelete && !t.isLinked && const {'add', 'reduce'}.contains(t.type)
             ? () => _delete(context, ref, t)
             : null,
       ),
@@ -555,7 +562,7 @@ class CashAccountScreen extends ConsumerWidget {
           isCash ? 'Cash in hand' : (account?.accountName ?? 'Bank account'),
         ),
         actions: [
-          if (account != null)
+          if (account != null && ref.can('cash_bank.manage'))
             PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'edit') {

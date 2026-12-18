@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/reports.dart';
 import '../../../core/theme/app_theme.dart';
@@ -358,7 +359,9 @@ class _EDocs extends ConsumerWidget {
                         for (final r in rows.take(100))
                           ListTile(
                             dense: true,
-                            onTap: r.invoiceId.isEmpty
+                            onTap:
+                                r.invoiceId.isEmpty ||
+                                    !ref.canOpen('/invoices/${r.invoiceId}')
                                 ? null
                                 : () =>
                                       context.push('/invoices/${r.invoiceId}'),

@@ -32,6 +32,22 @@ class ProductsRepository {
     },
   );
 
+  /// Product for a scanned barcode / QR code: exact item code or SKU match,
+  /// else the only search hit. Null when nothing (or several) match.
+  Future<Product?> byCode(String code) async {
+    final c = code.trim();
+    if (c.isEmpty) return null;
+    final page = await list(search: c, perPage: 40);
+    final lc = c.toLowerCase();
+    return page.items
+            .where(
+              (p) =>
+                  p.itemCode.toLowerCase() == lc || p.sku.toLowerCase() == lc,
+            )
+            .firstOrNull ??
+        (page.items.length == 1 ? page.items.single : null);
+  }
+
   Future<Product> get(String id) async =>
       Product.fromJson(await _api.getMap('/products/$id'));
 

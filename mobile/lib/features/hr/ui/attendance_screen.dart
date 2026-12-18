@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/hr.dart';
 import '../../../core/theme/app_theme.dart';
@@ -86,15 +87,17 @@ class _State extends ConsumerState<AttendanceScreen> {
     };
     int count(String st) => current.values.where((v) => v == st).length;
 
+    final mark = ref.can('attendance.mark');
     return Scaffold(
       appBar: AppBar(
         title: const Text('Attendance'),
         actions: [
-          IconButton(
-            tooltip: 'Reminder',
-            icon: const Icon(Icons.notifications_active_outlined),
-            onPressed: () => context.push('/attendance-reminder'),
-          ),
+          if (ref.canOpen('/attendance-reminder'))
+            IconButton(
+              tooltip: 'Reminder',
+              icon: const Icon(Icons.notifications_active_outlined),
+              onPressed: () => context.push('/attendance-reminder'),
+            ),
         ],
       ),
       bottomNavigationBar: _edits.isEmpty
@@ -199,7 +202,7 @@ class _State extends ConsumerState<AttendanceScreen> {
                     ],
                   ),
                   const SizedBox(height: Spacing.sm),
-                  if (active.isNotEmpty)
+                  if (active.isNotEmpty && mark)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
@@ -269,13 +272,16 @@ class _State extends ConsumerState<AttendanceScreen> {
                                       selectedColor: attendanceColor(
                                         status,
                                       ).withValues(alpha: 0.2),
-                                      onSelected: (_) => setState(() {
-                                        if (saved[s.id] == status) {
-                                          _edits.remove(s.id);
-                                        } else {
-                                          _edits[s.id] = status;
-                                        }
-                                      }),
+                                      // Read-only without attendance.mark.
+                                      onSelected: !mark
+                                          ? null
+                                          : (_) => setState(() {
+                                              if (saved[s.id] == status) {
+                                                _edits.remove(s.id);
+                                              } else {
+                                                _edits[s.id] = status;
+                                              }
+                                            }),
                                     ),
                                     const SizedBox(width: Spacing.xs),
                                   ],

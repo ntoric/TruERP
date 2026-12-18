@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/party.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/models/product.dart';
@@ -16,8 +17,10 @@ import '../../../shared/widgets/common.dart';
 import '../../../shared/widgets/form_widgets.dart';
 import '../../../shared/widgets/line_items.dart';
 import '../../../shared/widgets/pickers.dart';
+import '../../../shared/widgets/scanner_screen.dart';
 import '../../parties/data/parties_repository.dart';
 import '../../payments/data/payments_repository.dart';
+import '../../products/data/products_repository.dart';
 import '../data/invoice_math.dart';
 import '../data/invoices_repository.dart';
 
@@ -100,15 +103,55 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
   Future<void> _addProduct() async {
     final p = await pickProduct(context);
     if (p == null || !mounted) return;
+    _addOne(p);
+  }
+
+  /// Adds [p] as a new line, or bumps the quantity if it's already billed.
+  /// Returns the quantity now on the invoice.
+  double _addOne(Product p) {
+    late double now;
     setState(() {
       final existing = _lines.where((l) => l.productId == p.id).firstOrNull;
       if (existing != null) {
         existing.quantity += 1;
+        now = existing.quantity;
       } else {
         _lines.add(_lineFor(p));
+        now = 1;
       }
       _syncReceived();
     });
+    return now;
+  }
+
+  /// Opens the camera in continuous mode: each barcode / QR code scanned is
+  /// looked up by item code or SKU and added to the invoice.
+  Future<void> _scan() async {
+    final repo = ref.read(productsRepositoryProvider);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => ScannerScreen(
+          title: 'Scan items',
+          onCode: (code) async {
+            try {
+              final p = await repo.byCode(code);
+              if (p == null) {
+                return (ok: false, message: 'No product with code $code');
+              }
+              if (!mounted) return (ok: false, message: 'Invoice closed');
+              final q = _addOne(p);
+              return (
+                ok: true,
+                message: q > 1 ? '${p.name} × ${qty(q)}' : 'Added ${p.name}',
+              );
+            } catch (e) {
+              return (ok: false, message: errorMessage(e));
+            }
+          },
+        ),
+      ),
+    );
   }
 
   InvoiceLine _lineFor(Product p) => InvoiceLine(
@@ -180,6 +223,8 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final discount = ref.can('invoices.discount');
+    final changePrice = ref.can('invoices.change_price');
     final totals = _totals;
     final banks =
         ref.watch(bankAccountsProvider).asData?.value ?? const <BankAccount>[];
@@ -188,7 +233,16 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('New invoice')),
+      appBar: AppBar(
+        title: const Text('New invoice'),
+        actions: [
+          IconButton(
+            tooltip: 'Scan items',
+            onPressed: _scan,
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+          ),
+        ],
+      ),
       bottomNavigationBar: SaveBar(
         label: 'Save invoice',
         busy: _busy,
@@ -262,6 +316,10 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
                           DateField(
                             label: 'Date',
                             value: _date,
+                            // Billing on a past date needs its own permission.
+                            firstDate: ref.can('invoices.backdate')
+                                ? null
+                                : DateUtils.dateOnly(DateTime.now()),
                             onChanged: (d) =>
                                 setState(() => _date = d ?? _date),
                           ),
@@ -289,7 +347,11 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
                         lines: _lines,
                         onChanged: () => setState(_syncReceived),
                         onAddProduct: _addProduct,
-                        onAddCustom: _addCustom,
+                        onScan: _scan,
+                        // Custom lines have no saved price to bill at.
+                        onAddCustom: changePrice ? _addCustom : null,
+                        showDiscount: discount,
+                        lockPrice: !changePrice,
                       ),
                     ],
                   ),
@@ -308,19 +370,24 @@ class _InvoiceFormScreenState extends ConsumerState<InvoiceFormScreen> {
                           child: TextButton.icon(
                             onPressed: () => setState(() => _showExtras = true),
                             icon: const Icon(Icons.add_rounded),
-                            label: const Text('Add discount or charges'),
+                            label: Text(
+                              discount
+                                  ? 'Add discount or charges'
+                                  : 'Add charges',
+                            ),
                           ),
                         )
                       else
                         FieldRow(
                           children: [
-                            NumberField(
-                              controller: _discount,
-                              label: 'Invoice discount',
-                              validator: (v) =>
-                                  Validators.number(v, field: 'Discount'),
-                              onChanged: (_) => setState(_syncReceived),
-                            ),
+                            if (discount)
+                              NumberField(
+                                controller: _discount,
+                                label: 'Invoice discount',
+                                validator: (v) =>
+                                    Validators.number(v, field: 'Discount'),
+                                onChanged: (_) => setState(_syncReceived),
+                              ),
                             NumberField(
                               controller: _charges,
                               label: 'Additional charges',

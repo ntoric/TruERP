@@ -9,8 +9,34 @@ abstract final class Brand {
   static const crimson400 = Color(0xFFEA4A5A);
   static const crimson500 = Color(0xFFF0140A);
   static const crimson600 = Color(0xFFD4031A);
+  static const crimson300 = Color(0xFFF08A99);
   static const crimson700 = Color(0xFFB8002E);
+  static const crimson800 = Color(0xFF8F0026);
   static const crimson900 = Color(0xFF5C0012);
+  static const crimson950 = Color(0xFF4A0010); // "Deep Wine" heading colour
+
+  /// Scarlet → Red → Crimson, the web's `bg-brand-gradient` (135°).
+  static const gradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [crimson500, crimson600, crimson700],
+    stops: [0, 0.45, 1],
+  );
+
+  /// Filled-control gradient (`bg-button-gradient`).
+  static const buttonGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [crimson600, crimson700],
+  );
+
+  /// Deeper hero gradient for large brand surfaces (dashboard hero, auth).
+  static const heroGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [crimson500, crimson600, crimson800],
+    stops: [0, 0.4, 1],
+  );
 
   static const bgLight = Color(0xFFF4F4F5);
   static const surfaceLight = Color(0xFFFFFFFF);
@@ -34,6 +60,80 @@ abstract final class StatusColors {
   static const neutral = Color(0xFF71717A);
 }
 
+/// Wine-tinted depth, mirroring `--shadow-*` in `frontend/app/globals.css`.
+/// In dark mode shadows read as murk, so they fall back to pure black.
+abstract final class Shadows {
+  static List<BoxShadow> xs(bool dark) => [
+    BoxShadow(
+      color: (dark ? Colors.black : Brand.crimson900).withValues(
+        alpha: dark ? 0.3 : 0.06,
+      ),
+      blurRadius: 2,
+      offset: const Offset(0, 1),
+    ),
+  ];
+
+  static List<BoxShadow> sm(bool dark) => [
+    BoxShadow(
+      color: (dark ? Colors.black : Brand.crimson900).withValues(
+        alpha: dark ? 0.3 : 0.05,
+      ),
+      blurRadius: 2,
+      offset: const Offset(0, 1),
+    ),
+    BoxShadow(
+      color: (dark ? Colors.black : Brand.crimson900).withValues(
+        alpha: dark ? 0.25 : 0.06,
+      ),
+      blurRadius: 24,
+      offset: const Offset(0, 8),
+    ),
+  ];
+
+  static List<BoxShadow> md(bool dark) => [
+    BoxShadow(
+      color: (dark ? Colors.black : Brand.crimson900).withValues(
+        alpha: dark ? 0.35 : 0.05,
+      ),
+      blurRadius: 4,
+      offset: const Offset(0, 2),
+    ),
+    BoxShadow(
+      color: (dark ? Colors.black : Brand.crimson900).withValues(
+        alpha: dark ? 0.4 : 0.10,
+      ),
+      blurRadius: 40,
+      offset: const Offset(0, 18),
+    ),
+  ];
+
+  /// Crimson glow under brand-filled surfaces (`--shadow-accent`).
+  static List<BoxShadow> accent({double strength = 1}) => [
+    BoxShadow(
+      color: Brand.crimson600.withValues(alpha: 0.28 * strength),
+      blurRadius: 28,
+      offset: const Offset(0, 12),
+    ),
+  ];
+}
+
+/// Motion tokens — one vocabulary for every animation in the app.
+abstract final class Motion {
+  static const fast = Duration(milliseconds: 150);
+  static const medium = Duration(milliseconds: 260);
+  static const slow = Duration(milliseconds: 420);
+  static const countUp = Duration(milliseconds: 900);
+
+  /// Default ease for state changes (emphasized decelerate).
+  static const ease = Curves.easeOutCubic;
+
+  /// Springy settle for things that pop into place.
+  static const spring = Curves.easeOutBack;
+
+  /// Entrances: fast start, long soft landing.
+  static const entrance = Curves.easeOutQuart;
+}
+
 abstract final class Spacing {
   static const xs = 4.0;
   static const sm = 8.0;
@@ -44,9 +144,10 @@ abstract final class Spacing {
 }
 
 abstract final class Radii {
-  static const control = 10.0; // --radius: 0.625rem
-  static const card = 14.0;
-  static const sheet = 20.0;
+  static const control = 12.0;
+  static const card = 18.0;
+  static const sheet = 28.0;
+  static const pill = 999.0;
 }
 
 /// Layout breakpoints used by the responsive shell and grids.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/auth/permissions.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -116,10 +117,14 @@ class ExportMenu extends ConsumerWidget {
     required this.exports,
     required this.query,
     required this.baseName,
+    this.requires = const [],
   });
   final List<ReportExport> exports;
   final Map<String, dynamic> query;
   final String baseName;
+
+  /// Permissions the export needs besides `reports.export`.
+  final List<String> requires;
 
   static String _label(String ext) => switch (ext) {
     'pdf' => 'Share PDF',
@@ -134,6 +139,9 @@ class ExportMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.can('reports.export') || !requires.every(ref.can)) {
+      return const SizedBox.shrink();
+    }
     return PopupMenuButton<ReportExport>(
       tooltip: 'Share',
       icon: const Icon(Icons.ios_share_rounded),

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/inventory.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -23,12 +24,14 @@ class WarehousesScreen extends ConsumerWidget {
     final async = ref.watch(warehousesProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Warehouses')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-warehouse',
-        onPressed: () => context.push('/warehouses/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add warehouse'),
-      ),
+      floatingActionButton: ref.can('warehouses.manage')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-warehouse',
+              onPressed: () => context.push('/warehouses/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add warehouse'),
+            )
+          : null,
       body: async.when(
         loading: () => const SkeletonList(),
         error: (e, _) => ErrorView(
@@ -136,7 +139,7 @@ class WarehouseDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(w?.name ?? 'Warehouse'),
         actions: [
-          if (w != null) ...[
+          if (w != null && ref.can('warehouses.manage')) ...[
             IconButton(
               tooltip: 'Edit',
               icon: const Icon(Icons.edit_outlined),

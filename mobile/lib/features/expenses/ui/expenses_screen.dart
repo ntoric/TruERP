@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/expense.dart';
 import '../../../core/models/payment.dart';
@@ -83,7 +84,7 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
         message: filtered
             ? null
             : 'Track rent, salaries, utilities and other business spending.',
-        action: filtered
+        action: filtered || !ref.canOpen('/expenses/new')
             ? null
             : FilledButton.icon(
                 onPressed: () => context.push('/expenses/new'),
@@ -112,19 +113,22 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
       appBar: AppBar(
         title: const Text('Expenses'),
         actions: [
-          IconButton(
-            tooltip: 'Categories',
-            icon: const Icon(Icons.category_outlined),
-            onPressed: () => context.push('/expenses/categories'),
-          ),
+          if (ref.canOpen('/expenses/categories'))
+            IconButton(
+              tooltip: 'Categories',
+              icon: const Icon(Icons.category_outlined),
+              onPressed: () => context.push('/expenses/categories'),
+            ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-expense',
-        onPressed: () => context.push('/expenses/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add expense'),
-      ),
+      floatingActionButton: ref.canOpen('/expenses/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-expense',
+              onPressed: () => context.push('/expenses/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add expense'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null

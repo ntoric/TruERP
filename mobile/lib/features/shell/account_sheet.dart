@@ -5,8 +5,10 @@ import '../../core/auth/session_controller.dart';
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/update/app_update.dart';
 import '../../shared/widgets/common.dart';
 import '../auth/ui/auth_layout.dart';
+import '../update/update_dialog.dart';
 
 /// Profile avatar button for app bars; opens [showAccountSheet].
 class AccountButton extends ConsumerWidget {
@@ -181,6 +183,8 @@ class _AccountSheet extends ConsumerWidget {
                     onTap: () => showServerSheet(context, ref),
                   ),
                   const Divider(indent: 56),
+                  const _VersionTile(),
+                  const Divider(indent: 56),
                   ListTile(
                     leading: const Icon(
                       Icons.logout_rounded,
@@ -209,6 +213,81 @@ class _AccountSheet extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// App version, plus "Check for updates" in builds that self-update.
+class _VersionTile extends ConsumerStatefulWidget {
+  const _VersionTile();
+
+  @override
+  ConsumerState<_VersionTile> createState() => _VersionTileState();
+}
+
+class _VersionTileState extends ConsumerState<_VersionTile> {
+  bool _checking = false;
+  String? _note;
+
+  Future<void> _check() async {
+    setState(() {
+      _checking = true;
+      _note = null;
+    });
+    final result = await ref
+        .read(appUpdateProvider.notifier)
+        .check(manual: true);
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _note = switch (result) {
+        UpdateCheckResult.available => null,
+        UpdateCheckResult.upToDate => 'You\'re on the latest version',
+        UpdateCheckResult.failed => 'Couldn\'t check. Try again later.',
+        UpdateCheckResult.unsupported => 'Not available on this device',
+      };
+    });
+    if (result == UpdateCheckResult.available) await showUpdateDialog(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final version = ref.watch(installedVersionProvider).asData?.value;
+    final offer = kInAppUpdates ? ref.watch(appUpdateProvider).offer : null;
+    final label = version == null ? 'TruERP' : 'TruERP v${version.label}';
+    if (!kInAppUpdates) {
+      return ListTile(
+        leading: const Icon(Icons.info_outline_rounded),
+        title: const Text('App version'),
+        subtitle: Text(label),
+      );
+    }
+    return ListTile(
+      leading: const Icon(Icons.system_update_rounded),
+      title: Text(offer != null ? 'Update available' : 'Check for updates'),
+      subtitle: Text(
+        offer != null ? '$label → v${offer.version.label}' : _note ?? label,
+      ),
+      trailing: _checking
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            )
+          : offer != null
+          ? Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: context.colors.primary,
+                shape: BoxShape.circle,
+              ),
+            )
+          : null,
+      onTap: _checking
+          ? null
+          : offer != null
+          ? () => showUpdateDialog(context)
+          : _check,
     );
   }
 }

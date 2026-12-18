@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../core/auth/permissions.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -112,11 +115,22 @@ const _groups = <(String, Color, List<_Report>)>[
   ),
 ];
 
-class ReportsHubScreen extends StatelessWidget {
+class ReportsHubScreen extends ConsumerWidget {
   const ReportsHubScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final groups = [
+      for (final (name, accent, reports) in _groups)
+        (
+          name,
+          accent,
+          [
+            for (final r in reports)
+              if (ref.canOpen(r.route)) r,
+          ],
+        ),
+    ].where((g) => g.$3.isNotEmpty);
     final cols = Breakpoints.columns(
       context,
       compactCols: 1,
@@ -138,7 +152,7 @@ class ReportsHubScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (name, accent, reports) in _groups) ...[
+                for (final (name, accent, reports) in groups) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
                       Spacing.xs,

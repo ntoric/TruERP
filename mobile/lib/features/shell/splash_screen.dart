@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/session_controller.dart';
 import '../../core/theme/tokens.dart';
 import '../../shared/widgets/common.dart';
+import '../../shared/widgets/motion.dart';
 import '../auth/ui/auth_layout.dart';
 
 /// Shown while the saved session is restored, or when the server can't be
@@ -46,12 +47,38 @@ class SplashScreen extends ConsumerWidget {
               : Stack(
                   alignment: Alignment.center,
                   children: [
+                    // Soft brand glow blooms behind the logo.
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: Motion.slow * 2,
+                      curve: Motion.entrance,
+                      builder: (context, v, _) => Container(
+                        width: 220 * (0.6 + 0.4 * v),
+                        height: 220 * (0.6 + 0.4 * v),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              Brand.crimson500.withValues(alpha: 0.16 * v),
+                              Brand.crimson500.withValues(alpha: 0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                     Image.asset('assets/logo.png', width: 96, height: 96),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 96 + Spacing.xxl * 2),
-                      child: SizedBox.square(
-                        dimension: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2.6),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 96 + Spacing.xxl * 2),
+                      child: FadeSlideIn(
+                        delay: Motion.medium,
+                        offset: 8,
+                        child: SizedBox(
+                          width: 72,
+                          child: LinearProgressIndicator(
+                            minHeight: 3,
+                            borderRadius: BorderRadius.circular(Radii.pill),
+                          ),
+                        ),
                       ),
                     ),
                   ],

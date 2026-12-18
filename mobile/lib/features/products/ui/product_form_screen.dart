@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/product.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -304,12 +305,13 @@ class _ProductFormState extends ConsumerState<_ProductForm> {
                               field: 'Sale price',
                             ),
                           ),
-                          NumberField(
-                            controller: _purchase,
-                            label: 'Purchase price',
-                            validator: (v) =>
-                                Validators.number(v, field: 'Purchase price'),
-                          ),
+                          if (ref.can('products.cost_price'))
+                            NumberField(
+                              controller: _purchase,
+                              label: 'Purchase price',
+                              validator: (v) =>
+                                  Validators.number(v, field: 'Purchase price'),
+                            ),
                         ],
                       ),
                       FieldRow(

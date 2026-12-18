@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/inventory.dart';
 import '../../../core/models/product.dart';
@@ -44,37 +45,42 @@ class _State extends ConsumerState<InventoryScreen>
       appBar: AppBar(
         title: const Text('Stock'),
         actions: [
-          IconButton(
-            tooltip: 'Movements',
-            icon: const Icon(Icons.swap_vert_rounded),
-            onPressed: () => context.push('/stock/movements'),
-          ),
-          PopupMenuButton<String>(
-            onSelected: (r) => context.push(r),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: '/stock/transfers',
-                child: ListTile(
-                  leading: Icon(Icons.local_shipping_outlined),
-                  title: Text('Transfers'),
-                ),
-              ),
-              PopupMenuItem(
-                value: '/warehouses',
-                child: ListTile(
-                  leading: Icon(Icons.domain_rounded),
-                  title: Text('Warehouses'),
-                ),
-              ),
-              PopupMenuItem(
-                value: '/categories',
-                child: ListTile(
-                  leading: Icon(Icons.sell_outlined),
-                  title: Text('Categories'),
-                ),
-              ),
-            ],
-          ),
+          if (ref.canOpen('/stock/movements'))
+            IconButton(
+              tooltip: 'Movements',
+              icon: const Icon(Icons.swap_vert_rounded),
+              onPressed: () => context.push('/stock/movements'),
+            ),
+          if (_more.any(ref.canOpen))
+            PopupMenuButton<String>(
+              onSelected: (r) => context.push(r),
+              itemBuilder: (_) => [
+                if (ref.canOpen('/stock/transfers'))
+                  const PopupMenuItem(
+                    value: '/stock/transfers',
+                    child: ListTile(
+                      leading: Icon(Icons.local_shipping_outlined),
+                      title: Text('Transfers'),
+                    ),
+                  ),
+                if (ref.canOpen('/warehouses'))
+                  const PopupMenuItem(
+                    value: '/warehouses',
+                    child: ListTile(
+                      leading: Icon(Icons.domain_rounded),
+                      title: Text('Warehouses'),
+                    ),
+                  ),
+                if (ref.canOpen('/categories'))
+                  const PopupMenuItem(
+                    value: '/categories',
+                    child: ListTile(
+                      leading: Icon(Icons.sell_outlined),
+                      title: Text('Categories'),
+                    ),
+                  ),
+              ],
+            ),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(132),
@@ -113,12 +119,14 @@ class _State extends ConsumerState<InventoryScreen>
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'adjust-stock',
-        onPressed: () => showAdjustStockSheet(context),
-        icon: const Icon(Icons.tune_rounded),
-        label: const Text('Adjust stock'),
-      ),
+      floatingActionButton: ref.can('inventory.adjust')
+          ? FloatingActionButton.extended(
+              heroTag: 'adjust-stock',
+              onPressed: () => showAdjustStockSheet(context),
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Adjust stock'),
+            )
+          : null,
       body: TabBarView(
         controller: _tabs,
         children: const [_AllStock(), _LowStock(), _Approvals()],
@@ -251,7 +259,9 @@ class _LowStock extends ConsumerWidget {
           title: 'Nothing is running low',
         ),
         itemBuilder: (ctx, l, _) => ListTile(
-          onTap: () => context.push('/products/${l.productId}'),
+          onTap: ref.canOpen('/products')
+              ? () => context.push('/products/${l.productId}')
+              : null,
           leading: IconBadge(
             Icons.warning_amber_rounded,
             color: l.current <= 0 ? StatusColors.danger : StatusColors.warning,
@@ -349,7 +359,7 @@ class _ApprovalsState extends ConsumerState<_Approvals> {
                   ),
                 ),
               ),
-              if (_status == 'pending')
+              if (_status == 'pending' && ref.can('inventory.adjust'))
                 IconButton(
                   tooltip: 'Approve all',
                   icon: const Icon(
@@ -395,7 +405,7 @@ class _ApprovalsState extends ConsumerState<_Approvals> {
               relativeDay(e.date),
             ].join(' · '),
           ),
-          trailing: e.status != 'pending'
+          trailing: e.status != 'pending' || !ref.can('inventory.adjust')
               ? Text(
                   '${e.quantity >= 0 ? '+' : ''}${qty(e.quantity)}',
                   style: ctx.text.labelLarge,
@@ -544,29 +554,33 @@ class _ProductStockSheet extends ConsumerWidget {
               const SizedBox(height: Spacing.md),
               Row(
                 children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        context.push('/products/$productId');
-                      },
-                      child: const Text('Open product'),
+                  if (ref.canOpen('/products/$productId'))
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          context.push('/products/$productId');
+                        },
+                        child: const Text('Open product'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: Spacing.sm),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        showAdjustStockSheet(
-                          context,
-                          productId: productId,
-                          productName: productName,
-                        );
-                      },
-                      child: const Text('Adjust'),
+                  if (ref.canOpen('/products/$productId') &&
+                      ref.can('inventory.adjust'))
+                    const SizedBox(width: Spacing.sm),
+                  if (ref.can('inventory.adjust'))
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          showAdjustStockSheet(
+                            context,
+                            productId: productId,
+                            productName: productName,
+                          );
+                        },
+                        child: const Text('Adjust'),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ],
@@ -812,3 +826,6 @@ class _AdjustState extends ConsumerState<_AdjustSheet> {
     );
   }
 }
+
+/// Screens in the app bar's overflow menu.
+const _more = ['/stock/transfers', '/warehouses', '/categories'];

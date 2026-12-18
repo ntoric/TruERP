@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/party.dart';
 import '../../../core/models/payment.dart';
@@ -84,7 +85,7 @@ class _ListState extends ConsumerState<EstimatesScreen> {
         message: _status == null
             ? 'Send quotes to customers and turn accepted ones into invoices.'
             : null,
-        action: _status == null
+        action: _status == null && ref.canOpen('/estimates/new')
             ? FilledButton.icon(
                 onPressed: () => context.push('/estimates/new'),
                 icon: const Icon(Icons.add_rounded),
@@ -106,12 +107,14 @@ class _ListState extends ConsumerState<EstimatesScreen> {
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Estimates')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-estimate',
-        onPressed: () => context.push('/estimates/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New estimate'),
-      ),
+      floatingActionButton: ref.canOpen('/estimates/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-estimate',
+              onPressed: () => context.push('/estimates/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New estimate'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null
@@ -157,6 +160,7 @@ class EstimateDetailScreen extends ConsumerWidget {
     final async = ref.watch(quotationProvider(estimateId));
     final q = async.asData?.value;
     final repo = ref.read(salesDocsRepositoryProvider);
+    final update = ref.can('estimates.update');
 
     return Scaffold(
       appBar: AppBar(
@@ -176,106 +180,113 @@ class EstimateDetailScreen extends ConsumerWidget {
                 mimeType: 'text/html',
               ),
             ),
-            PopupMenuButton<String>(
-              onSelected: (v) async {
-                switch (v) {
-                  case 'edit':
-                    context.push('/estimates/${q.id}/edit');
-                  case 'email':
-                    await _run(
-                      context,
-                      ref,
-                      () => repo.sendQuotation(q.id),
-                      'Estimate emailed to ${q.party?.email ?? 'customer'}',
-                    );
-                  case 'accept':
-                    await _run(
-                      context,
-                      ref,
-                      () => repo.acceptQuotation(q.id),
-                      'Marked as accepted',
-                    );
-                  case 'reject':
-                    final reason = await askReason(
-                      context,
-                      title: 'Mark ${q.number} as rejected?',
-                      confirmLabel: 'Mark rejected',
-                    );
-                    if (reason != null && context.mounted) {
+            if (ref.canAny(const ['estimates.update', 'estimates.delete']))
+              PopupMenuButton<String>(
+                onSelected: (v) async {
+                  switch (v) {
+                    case 'edit':
+                      context.push('/estimates/${q.id}/edit');
+                    case 'email':
                       await _run(
                         context,
                         ref,
-                        () => repo.rejectQuotation(q.id, reason),
-                        'Marked as rejected',
+                        () => repo.sendQuotation(q.id),
+                        'Estimate emailed to ${q.party?.email ?? 'customer'}',
                       );
-                    }
-                  case 'delete':
-                    final ok = await confirmSheet(
-                      context,
-                      title: 'Delete ${q.number}?',
-                      confirmLabel: 'Delete',
-                      destructive: true,
-                    );
-                    if (!ok || !context.mounted) return;
-                    await _run(
-                      context,
-                      ref,
-                      () => repo.deleteQuotation(q.id),
-                      'Estimate deleted',
-                    );
-                    if (context.mounted && !embedded) context.pop();
-                }
-              },
-              itemBuilder: (_) => [
-                if (q.canEdit)
-                  const PopupMenuItem(
-                    value: 'edit',
-                    child: ListTile(
-                      leading: Icon(Icons.edit_outlined),
-                      title: Text('Edit'),
-                    ),
-                  ),
-                if (!q.isConverted && (q.party?.email.isNotEmpty ?? false))
-                  const PopupMenuItem(
-                    value: 'email',
-                    child: ListTile(
-                      leading: Icon(Icons.email_outlined),
-                      title: Text('Email to customer'),
-                    ),
-                  ),
-                if (!q.isConverted && q.status != 'accepted')
-                  const PopupMenuItem(
-                    value: 'accept',
-                    child: ListTile(
-                      leading: Icon(Icons.thumb_up_alt_outlined),
-                      title: Text('Mark accepted'),
-                    ),
-                  ),
-                if (!q.isConverted && q.status != 'rejected')
-                  const PopupMenuItem(
-                    value: 'reject',
-                    child: ListTile(
-                      leading: Icon(Icons.thumb_down_alt_outlined),
-                      title: Text('Mark rejected'),
-                    ),
-                  ),
-                if (!q.isConverted)
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.delete_outline,
-                        color: StatusColors.danger,
+                    case 'accept':
+                      await _run(
+                        context,
+                        ref,
+                        () => repo.acceptQuotation(q.id),
+                        'Marked as accepted',
+                      );
+                    case 'reject':
+                      final reason = await askReason(
+                        context,
+                        title: 'Mark ${q.number} as rejected?',
+                        confirmLabel: 'Mark rejected',
+                      );
+                      if (reason != null && context.mounted) {
+                        await _run(
+                          context,
+                          ref,
+                          () => repo.rejectQuotation(q.id, reason),
+                          'Marked as rejected',
+                        );
+                      }
+                    case 'delete':
+                      final ok = await confirmSheet(
+                        context,
+                        title: 'Delete ${q.number}?',
+                        confirmLabel: 'Delete',
+                        destructive: true,
+                      );
+                      if (!ok || !context.mounted) return;
+                      await _run(
+                        context,
+                        ref,
+                        () => repo.deleteQuotation(q.id),
+                        'Estimate deleted',
+                      );
+                      if (context.mounted && !embedded) context.pop();
+                  }
+                },
+                itemBuilder: (_) => [
+                  if (q.canEdit && update)
+                    const PopupMenuItem(
+                      value: 'edit',
+                      child: ListTile(
+                        leading: Icon(Icons.edit_outlined),
+                        title: Text('Edit'),
                       ),
-                      title: Text('Delete'),
                     ),
-                  ),
-              ],
-            ),
+                  if (!q.isConverted &&
+                      update &&
+                      (q.party?.email.isNotEmpty ?? false))
+                    const PopupMenuItem(
+                      value: 'email',
+                      child: ListTile(
+                        leading: Icon(Icons.email_outlined),
+                        title: Text('Email to customer'),
+                      ),
+                    ),
+                  if (!q.isConverted && update && q.status != 'accepted')
+                    const PopupMenuItem(
+                      value: 'accept',
+                      child: ListTile(
+                        leading: Icon(Icons.thumb_up_alt_outlined),
+                        title: Text('Mark accepted'),
+                      ),
+                    ),
+                  if (!q.isConverted && update && q.status != 'rejected')
+                    const PopupMenuItem(
+                      value: 'reject',
+                      child: ListTile(
+                        leading: Icon(Icons.thumb_down_alt_outlined),
+                        title: Text('Mark rejected'),
+                      ),
+                    ),
+                  if (!q.isConverted && ref.can('estimates.delete'))
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.delete_outline,
+                          color: StatusColors.danger,
+                        ),
+                        title: Text('Delete'),
+                      ),
+                    ),
+                ],
+              ),
           ],
         ],
       ),
-      bottomNavigationBar: q == null || q.isConverted || q.status == 'rejected'
+      bottomNavigationBar:
+          q == null ||
+              q.isConverted ||
+              q.status == 'rejected' ||
+              !ref.can('estimates.convert')
           ? null
           : SaveBar(
               label: 'Convert to invoice',
@@ -308,9 +319,14 @@ class EstimateDetailScreen extends ConsumerWidget {
                           color: StatusColors.success,
                         ),
                         title: const Text('Converted to an invoice'),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () =>
-                            context.push('/invoices/${q.convertedInvoiceId}'),
+                        trailing: ref.canOpen('/invoices')
+                            ? const Icon(Icons.chevron_right_rounded)
+                            : null,
+                        onTap: ref.canOpen('/invoices')
+                            ? () => context.push(
+                                '/invoices/${q.convertedInvoiceId}',
+                              )
+                            : null,
                       ),
                     ),
                   Card(
@@ -455,7 +471,9 @@ class _ConvertState extends ConsumerState<_ConvertSheet> {
       if (!mounted) return;
       Navigator.pop(context);
       showSnack(context, 'Invoice ${inv.number} created');
-      context.push('/invoices/${inv.id}');
+      if (ref.read(currentUserProvider)?.canOpen('/invoices') ?? false) {
+        context.push('/invoices/${inv.id}');
+      }
     } catch (e) {
       setState(() => _error = errorMessage(e));
     } finally {

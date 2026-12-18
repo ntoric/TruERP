@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/line_item.dart';
 import '../../../core/models/party.dart';
@@ -41,12 +42,14 @@ class _ListState extends ConsumerState<ChallansScreen> {
     final repo = ref.read(salesDocsRepositoryProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Delivery challans')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-challan',
-        onPressed: () => context.push('/delivery-challans/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New challan'),
-      ),
+      floatingActionButton: ref.canOpen('/delivery-challans/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-challan',
+              onPressed: () => context.push('/delivery-challans/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New challan'),
+            )
+          : null,
       body: ContentWidth(
         maxWidth: 900,
         child: PagedListView<DeliveryChallan>(
@@ -71,11 +74,13 @@ class _ListState extends ConsumerState<ChallansScreen> {
             icon: Icons.local_shipping_rounded,
             title: 'No delivery challans',
             message: 'Send goods with a challan and bill them later.',
-            action: FilledButton.icon(
-              onPressed: () => context.push('/delivery-challans/new'),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('New challan'),
-            ),
+            action: ref.canOpen('/delivery-challans/new')
+                ? FilledButton.icon(
+                    onPressed: () => context.push('/delivery-challans/new'),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('New challan'),
+                  )
+                : null,
           ),
           itemBuilder: (ctx, c, _) => MoneyTile(
             icon: Icons.local_shipping_rounded,
@@ -164,14 +169,20 @@ class ChallanDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(c?.number ?? 'Delivery challan'),
         actions: [
-          if (c != null && c.status != 'delivered')
+          if (c != null &&
+              c.status != 'delivered' &&
+              ref.canAny(const [
+                'delivery_challans.update',
+                'delivery_challans.delete',
+              ]))
             PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'cancel') _setStatus(context, ref, c, 'cancelled');
                 if (v == 'delete') _delete(context, ref, c);
               },
               itemBuilder: (_) => [
-                if (c.status != 'cancelled')
+                if (c.status != 'cancelled' &&
+                    ref.can('delivery_challans.update'))
                   const PopupMenuItem(
                     value: 'cancel',
                     child: ListTile(
@@ -179,21 +190,23 @@ class ChallanDetailScreen extends ConsumerWidget {
                       title: Text('Cancel challan'),
                     ),
                   ),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: ListTile(
-                    leading: Icon(
-                      Icons.delete_outline,
-                      color: StatusColors.danger,
+                if (ref.can('delivery_challans.delete'))
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.delete_outline,
+                        color: StatusColors.danger,
+                      ),
+                      title: Text('Delete'),
                     ),
-                    title: Text('Delete'),
                   ),
-                ),
               ],
             ),
         ],
       ),
-      bottomNavigationBar: c == null || !c.isDraft
+      bottomNavigationBar:
+          c == null || !c.isDraft || !ref.can('delivery_challans.update')
           ? null
           : SaveBar(
               label: 'Mark delivered',
@@ -262,7 +275,7 @@ class ChallanDetailScreen extends ConsumerWidget {
                     const SizedBox(height: Spacing.lg),
                     SectionCard(title: 'Notes', child: Text(c.notes)),
                   ],
-                  if (c.invoiceId != null) ...[
+                  if (c.invoiceId != null && ref.canOpen('/invoices')) ...[
                     const SizedBox(height: Spacing.lg),
                     OutlinedButton.icon(
                       onPressed: () => context.push('/invoices/${c.invoiceId}'),

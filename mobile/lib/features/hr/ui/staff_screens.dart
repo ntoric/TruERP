@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/models/hr.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/tokens.dart';
@@ -40,24 +41,28 @@ class _ListState extends ConsumerState<StaffScreen> {
       appBar: AppBar(
         title: const Text('Staff'),
         actions: [
-          IconButton(
-            tooltip: 'Attendance',
-            icon: const Icon(Icons.event_available_rounded),
-            onPressed: () => context.push('/attendance'),
-          ),
-          IconButton(
-            tooltip: 'Payroll',
-            icon: const Icon(Icons.payments_rounded),
-            onPressed: () => context.push('/payroll'),
-          ),
+          if (ref.canOpen('/attendance'))
+            IconButton(
+              tooltip: 'Attendance',
+              icon: const Icon(Icons.event_available_rounded),
+              onPressed: () => context.push('/attendance'),
+            ),
+          if (ref.canOpen('/payroll'))
+            IconButton(
+              tooltip: 'Payroll',
+              icon: const Icon(Icons.payments_rounded),
+              onPressed: () => context.push('/payroll'),
+            ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-staff',
-        onPressed: () => context.push('/staff/new'),
-        icon: const Icon(Icons.person_add_alt_rounded),
-        label: const Text('Add staff'),
-      ),
+      floatingActionButton: ref.canOpen('/staff/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-staff',
+              onPressed: () => context.push('/staff/new'),
+              icon: const Icon(Icons.person_add_alt_rounded),
+              label: const Text('Add staff'),
+            )
+          : null,
       body: async.when(
         loading: () => const SkeletonList(),
         error: (e, _) => ErrorView(
@@ -277,25 +282,34 @@ class _DetailState extends ConsumerState<StaffDetailScreen> {
   Widget build(BuildContext context) {
     final async = ref.watch(staffMemberProvider(widget.staffId));
     final s = async.asData?.value;
+    // Balances, advances and extras.
+    final payMoney = ref.canAny(const [
+      'payroll.read',
+      'payroll.run',
+      'payroll.advances',
+      'staff.salary',
+    ]);
     return Scaffold(
       appBar: AppBar(
         title: Text(s?.name ?? 'Staff'),
         actions: [
           if (s != null) ...[
-            IconButton(
-              tooltip: 'Edit',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => context.push('/staff/${s.id}/edit'),
-            ),
-            IconButton(
-              tooltip: 'Delete',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () => _delete(s),
-            ),
+            if (ref.can('staff.update'))
+              IconButton(
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => context.push('/staff/${s.id}/edit'),
+              ),
+            if (ref.can('staff.delete'))
+              IconButton(
+                tooltip: 'Delete',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _delete(s),
+              ),
           ],
         ],
       ),
-      bottomNavigationBar: s == null
+      bottomNavigationBar: s == null || !ref.canOpen('/payroll/new')
           ? null
           : SaveBar(
               label: 'Pay salary',
@@ -323,49 +337,61 @@ class _DetailState extends ConsumerState<StaffDetailScreen> {
                   children: [
                     _Header(staff: s),
                     const SizedBox(height: Spacing.md),
-                    _BalanceCard(staffId: s.id),
-                    const SizedBox(height: Spacing.md),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => showAdvanceSheet(context, s),
-                            icon: const Icon(
-                              Icons.north_east_rounded,
-                              size: 18,
+                    if (payMoney) ...[
+                      _BalanceCard(staffId: s.id),
+                      const SizedBox(height: Spacing.md),
+                    ],
+                    if (ref.can('payroll.advances')) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => showAdvanceSheet(context, s),
+                              icon: const Icon(
+                                Icons.north_east_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Advance'),
                             ),
-                            label: const Text('Advance'),
                           ),
-                        ),
-                        const SizedBox(width: Spacing.sm),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => showExtraSheet(context, s),
-                            icon: const Icon(Icons.add_card_rounded, size: 18),
-                            label: const Text('Extra'),
-                          ),
-                        ),
-                        const SizedBox(width: Spacing.sm),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => showDeductionSheet(context, s),
-                            icon: const Icon(
-                              Icons.remove_circle_outline_rounded,
-                              size: 18,
+                          const SizedBox(width: Spacing.sm),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => showExtraSheet(context, s),
+                              icon: const Icon(
+                                Icons.add_card_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Extra'),
                             ),
-                            label: const Text('Deduct'),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: Spacing.lg),
-                    _AttendanceCard(
-                      staffId: s.id,
-                      month: _month,
-                      onMonth: (m) => setState(() => _month = m),
-                    ),
-                    const SizedBox(height: Spacing.lg),
-                    _MoneyHistory(staffId: s.id),
+                          const SizedBox(width: Spacing.sm),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => showDeductionSheet(context, s),
+                              icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Deduct'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Spacing.lg),
+                    ],
+                    if (ref.canAny(const [
+                      'attendance.read',
+                      'attendance.mark',
+                    ])) ...[
+                      _AttendanceCard(
+                        staffId: s.id,
+                        month: _month,
+                        onMonth: (m) => setState(() => _month = m),
+                      ),
+                      const SizedBox(height: Spacing.lg),
+                    ],
+                    if (payMoney) _MoneyHistory(staffId: s.id),
                   ],
                 ),
               ),
@@ -674,6 +700,7 @@ class _MoneyHistory extends ConsumerWidget {
       ),
       data: (d) {
         final (payrolls, advances, deductions, extras) = d;
+        final canAdvance = ref.can('payroll.advances');
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -732,7 +759,7 @@ class _MoneyHistory extends ConsumerWidget {
                             subtitle: Text(
                               '${dateText(a.date)} · ${money(a.amount)} given · ${money(a.recovered)} recovered',
                             ),
-                            trailing: a.pending > 0
+                            trailing: a.pending > 0 && canAdvance
                                 ? TextButton(
                                     onPressed: () =>
                                         showRecoverSheet(context, a),
@@ -775,7 +802,7 @@ class _MoneyHistory extends ConsumerWidget {
                             subtitle: Text(
                               '${dateText(x.date)} · ${x.isAdd ? 'owed to staff' : 'recovered from salary'}',
                             ),
-                            trailing: x.isAdd && x.canRedeem
+                            trailing: x.isAdd && x.canRedeem && canAdvance
                                 ? TextButton(
                                     onPressed: () =>
                                         showRedeemSheet(context, x),

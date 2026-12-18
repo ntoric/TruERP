@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/json.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/hr.dart';
 import '../../../core/models/payment.dart';
@@ -52,12 +53,14 @@ class _ListState extends ConsumerState<PayrollScreen> {
     final stats = ref.watch(_payrollStatsProvider).asData?.value;
     return Scaffold(
       appBar: AppBar(title: const Text('Payroll')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'new-payroll',
-        onPressed: () => context.push('/payroll/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Pay salary'),
-      ),
+      floatingActionButton: ref.canOpen('/payroll/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'new-payroll',
+              onPressed: () => context.push('/payroll/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Pay salary'),
+            )
+          : null,
       body: async.when(
         loading: () => const SkeletonList(),
         error: (e, _) => ErrorView(
@@ -184,7 +187,7 @@ class PayrollDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(p?.number ?? 'Payroll'),
         actions: [
-          if (p != null && !p.isCancelled)
+          if (p != null && !p.isCancelled && ref.can('payroll.run'))
             IconButton(
               tooltip: 'Cancel payroll',
               icon: const Icon(Icons.block_rounded),
@@ -192,7 +195,11 @@ class PayrollDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
-      bottomNavigationBar: p == null || p.isCancelled || p.due <= 0.005
+      bottomNavigationBar:
+          p == null ||
+              p.isCancelled ||
+              p.due <= 0.005 ||
+              !ref.can('payroll.run')
           ? null
           : SaveBar(
               label: 'Pay ${money(p.due)}',
@@ -226,8 +233,10 @@ class PayrollDetailScreen extends ConsumerWidget {
                             children: [
                               Expanded(
                                 child: InkWell(
-                                  onTap: () =>
-                                      context.push('/staff/${p.staffId}'),
+                                  onTap: ref.canOpen('/staff')
+                                      ? () =>
+                                            context.push('/staff/${p.staffId}')
+                                      : null,
                                   child: Text(
                                     p.staffName.isEmpty ? 'Staff' : p.staffName,
                                     style: context.text.titleMedium,

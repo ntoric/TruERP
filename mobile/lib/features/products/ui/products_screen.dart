@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/product.dart';
 import '../../../core/theme/app_theme.dart';
@@ -133,7 +134,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
         message: _q.isEmpty && _category == null
             ? 'Add the items and services you sell.'
             : null,
-        action: _q.isEmpty && _category == null
+        action: _q.isEmpty && _category == null && ref.canOpen('/products/new')
             ? FilledButton.icon(
                 onPressed: () => context.push('/products/new'),
                 icon: const Icon(Icons.add_rounded),
@@ -150,12 +151,14 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Products')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add-product',
-        onPressed: () => context.push('/products/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add product'),
-      ),
+      floatingActionButton: ref.canOpen('/products/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'add-product',
+              onPressed: () => context.push('/products/new'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add product'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null

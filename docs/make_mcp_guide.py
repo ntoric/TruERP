@@ -11,9 +11,20 @@ from reportlab.platypus import (BaseDocTemplate, PageTemplate, Frame, Paragraph,
 from reportlab.platypus.tableofcontents import TableOfContents
 from reportlab.graphics.shapes import Drawing, Rect, String, Line, Polygon
 
-OUT, CATALOG = sys.argv[1], sys.argv[2]
-cat = json.load(open(CATALOG))
-cat["essentials"] = [t["name"] for t in json.load(open(sys.argv[3]))["tools"]]
+# Usage: python3 docs/make_mcp_guide.py docs/TruERP-MCP-Integration-Guide.pdf [backend/mcp/catalog]
+# The tool catalogue is read from the MCP server built into the backend.
+import os
+OUT = sys.argv[1]
+CATALOG_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend", "mcp", "catalog")
+_meta = json.load(open(os.path.join(CATALOG_DIR, "meta.json")))
+cat = {"tools": [], "toolsets": {}, "essentials": _meta["presets"]["essentials"], "version": _meta["version"]}
+for _ts in _meta["toolsets"]:
+    cat["toolsets"][_ts["name"]] = _ts["description"]
+    for _t in json.load(open(os.path.join(CATALOG_DIR, _ts["name"] + ".json"))):
+        cat["tools"].append({"name": _t["name"], "toolset": _ts["name"],
+                             "readOnly": _t["annotations"].get("readOnlyHint", False),
+                             "destructive": _t["annotations"].get("destructiveHint", False)})
+N_TOOLS, N_SETS, N_ESS = len(cat["tools"]), len(cat["toolsets"]), len(cat["essentials"])
 
 SUP = "/System/Library/Fonts/Supplemental/"
 pdfmetrics.registerFont(TTFont("Body", SUP + "Arial.ttf"))
@@ -66,7 +77,7 @@ M = 18 * mm
 doc = Doc(OUT, pagesize=A4, leftMargin=M, rightMargin=M, topMargin=20 * mm, bottomMargin=18 * mm,
           title="TruERP MCP Integration Guide", author="TruERP", subject="Connecting TruERP to ChatGPT, Claude, Gemini and Goosebot")
 frame = Frame(M, 18 * mm, W - 2 * M, H - 38 * mm, id="f")
-TODAY = "26 November 2026"
+TODAY = datetime.date.today().strftime("%-d %B %Y")
 
 def deco(c, d):
     c.saveState()
@@ -88,12 +99,12 @@ def cover(c, d):
     c.setFont("Body-Bold", 34); c.drawString(M, H * 0.66, "TruERP MCP")
     c.setFont("Body-Bold", 34); c.drawString(M, H * 0.66 - 42, "Integration Guide")
     c.setFont("Body", 13); c.setFillColor(colors.HexColor("#c7cbe0"))
-    c.drawString(M, H * 0.52, "Deploy the TruERP MCP server and connect it to ChatGPT,")
+    c.drawString(M, H * 0.52, "Connect TruERP's built-in MCP server to ChatGPT,")
     c.drawString(M, H * 0.52 - 18, "Claude, Gemini and the Goosebot agent platform")
     c.setFont("Body", 9.5)
     y = 42 * mm
-    for line in ["MCP server 2.0.0  ·  736 tools in 28 toolsets",
-                 "Transports: Streamable HTTP (/mcp), HTTP+SSE (/sse), stdio",
+    for line in ["MCP server %s (built into the backend)  ·  %d tools in %d toolsets" % (cat["version"], N_TOOLS, N_SETS),
+                 "Transports: Streamable HTTP (/mcp), HTTP+SSE (/sse)",
                  "Authorization: OAuth 2.1 with PKCE, dynamic client registration, scoped tokens",
                  TODAY]:
         c.drawString(M, y, line); y -= 14
@@ -159,17 +170,15 @@ def arch_diagram():
         d.add(Polygon([x2, y2, x2 - L * math.cos(a - 0.4), y2 - L * math.sin(a - 0.4), x2 - L * math.cos(a + 0.4), y2 - L * math.sin(a + 0.4)], fillColor=ACCENT, strokeColor=ACCENT))
         if label:
             d.add(String((x1 + x2) / 2, (y1 + y2) / 2 + 5 + ly, label, fontName="Body", fontSize=7, textAnchor="middle", fillColor=ACCENT))
-    bw = 104
+    bw = 120
     box(0, 120, bw, 62, "AI clients", ["ChatGPT · Claude", "Gemini CLI · Cursor", "Goosebot agents"], colors.white)
-    box(dw / 2 - 72, 112, 144, 78, "TruERP MCP server", ["Node · port 8089", "/mcp  (Streamable HTTP)", "/sse  (legacy)", "/oauth/*  ·  /.well-known/*"], ACCENT_SOFT)
-    box(dw - bw, 120, bw, 62, "TruERP backend", ["Go · port 8088", "REST API /api/v1", "OAuth 2.0 provider"], colors.white)
-    box(dw / 2 - 72, 6, 144, 58, "User's browser", ["TruERP sign-in &", "consent page (once)"], colors.white)
-    arrow(bw, 160, dw / 2 - 72, 160, "MCP + Bearer token")
-    arrow(dw / 2 - 72, 140, bw, 140, "tool results", -16)
-    arrow(dw / 2 + 72, 160, dw - bw, 160, "REST, caller's token")
-    arrow(dw / 2 + 72, 140, dw - bw, 140, "OAuth proxy", -16)
-    arrow(dw / 2, 64, dw / 2, 112)
-    d.add(String(dw / 2 + 6, 86, "authorize via /oauth/authorize", fontName="Body", fontSize=7, fillColor=ACCENT))
+    box(dw - 190, 104, 190, 94, "TruERP backend (Go · port 8088)", ["REST API  /api/v1/…", "MCP server  /mcp  ·  /sse (legacy)",
+        "OAuth 2.0 provider  /api/v1/oauth/*", "/.well-known/*  metadata", "tools run in-process, as the caller"], ACCENT_SOFT)
+    box(dw - 190 + 23, 6, 144, 58, "User's browser", ["TruERP sign-in &", "consent page (once)"], colors.white)
+    arrow(bw, 160, dw - 190, 160, "MCP + Bearer token")
+    arrow(dw - 190, 140, bw, 140, "tool results", -16)
+    arrow(dw - 95, 64, dw - 95, 104)
+    d.add(String(dw - 101, 86, "authorize via /api/v1/oauth/authorize", fontName="Body", fontSize=7, textAnchor="end", fillColor=ACCENT))
     return d
 
 # ---------------------------------------------------------------- cover + toc
@@ -191,10 +200,10 @@ T("Each AI connection acts <b>as a real TruERP user</b>. The user signs in once 
 story.append(arch_diagram()); story.append(Spacer(1, 6))
 H2("1.1 What you get")
 TABLE(["Capability", "Details"], [
-    ["736 tools, 28 toolsets", "Sales, purchases, parties, products, inventory, payments, cash &amp; bank, reports, GST, HR, accounting, POS, B2B shop, marketing, settings and administration, plus customer self-service and staff chat linking for WhatsApp/Telegram bots. Appendix A lists every tool."],
-    ["Curated essentials preset", "55 everyday tools (search, dashboard, invoices, parties, products, stock, payments, GST helpers). Recommended for ChatGPT, Claude and Gemini."],
+    ["%d tools, %d toolsets" % (N_TOOLS, N_SETS), "Sales, purchases, parties, products, inventory, payments, cash &amp; bank, reports, GST, HR, accounting, POS, B2B shop, marketing, settings and administration, plus customer self-service and staff chat linking for WhatsApp/Telegram bots. Appendix A lists every tool."],
+    ["Curated essentials preset", "%d everyday tools" % N_ESS + " (search, dashboard, invoices, parties, products, stock, payments, GST helpers). Recommended for ChatGPT, Claude and Gemini."],
     ["search / fetch", "The two-tool contract ChatGPT uses for deep research and company knowledge; also a quick entry point for any client."],
-    ["Transports", "Streamable HTTP at <b>/mcp</b> (current MCP spec), legacy HTTP+SSE at <b>/sse</b>, and stdio for local clients."],
+    ["Transports", "Streamable HTTP at <b>/mcp</b> (current MCP spec) and legacy HTTP+SSE at <b>/sse</b>, served by the TruERP backend itself on its own origin."],
     ["Authorization", "OAuth 2.1 per the MCP authorization spec: protected-resource metadata (RFC 9728), server metadata (RFC 8414), dynamic client registration (RFC 7591), PKCE S256, rotating refresh tokens, 1-hour scoped access tokens. Client credentials for service agents."],
     ["Per-connection control", "Append <b>?toolsets=…</b>, <b>?readonly=true</b>, <b>?include=</b> / <b>?exclude=</b> or <b>?store_id=</b> to the connector URL."],
     ["Files", "Reports, invoices and statements download as PDF/Excel attachments; CSV/Excel imports and attachments upload from the chat."],
@@ -204,7 +213,7 @@ TABLE(["Client", "Method", "Authentication", "Section"], [
     ["ChatGPT (web/desktop)", "Custom MCP connector (developer mode)", "OAuth sign-in (automatic registration)", "4"],
     ["ChatGPT Custom GPT", "GPT Actions with /openapi.json (limited)", "OAuth, client entered manually", "4.5"],
     ["Claude (claude.ai, Desktop, mobile)", "Custom connector (remote MCP)", "OAuth sign-in (automatic registration)", "5"],
-    ["Claude Code / Cursor / VS Code", "Remote HTTP server, or local stdio", "OAuth, or env credentials", "5.3, 7"],
+    ["Claude Code / Cursor / VS Code", "Remote HTTP server", "OAuth sign-in", "5.3, 7"],
     ["Gemini CLI", "httpUrl server in settings.json", "OAuth discovery", "6"],
     ["Gemini API / your own code", "Your agent's MCP client", "Bearer / client credentials", "6.3"],
     ["Goosebot (own agent platform)", "Settings &gt; MCP servers", "OAuth 2.0 client credentials", "8"],
@@ -213,89 +222,67 @@ TABLE(["Client", "Method", "Authentication", "Section"], [
 ], [0.26, 0.31, 0.3, 0.13])
 
 # ---------------------------------------------------------------- 2 deploy
-H1("2. Deploying the MCP server")
+H1("2. Enabling the MCP server")
+T("The MCP server is <b>built into the TruERP backend</b>: there is no separate service, container or port. Every backend serves "
+  "<b>/mcp</b> (Streamable HTTP) and <b>/sse</b> (legacy HTTP+SSE) on its own origin, next to the REST API and the OAuth endpoints. "
+  "Tool calls run inside the backend with the caller's own token, so TruERP's authentication, OAuth scopes, store scoping, permissions "
+  "and audit log apply exactly as they do to the REST API.")
 H2("2.1 Requirements")
-B(["A running TruERP backend (this release's OAuth changes included) and the TruERP database.",
-   "Node.js 18+ (22 LTS recommended) or Docker.",
-   "A public <b>HTTPS</b> hostname for the MCP server, e.g. <b>mcp.example.com</b>. ChatGPT and Claude only connect to public HTTPS URLs. The backend itself may stay private: the MCP server proxies the OAuth endpoints.",
-   "A reverse proxy (nginx, Caddy, Traefik, a cloud load balancer) that does not buffer streamed responses."])
+B(["A TruERP backend of this release, reachable on a public <b>HTTPS</b> hostname such as <b>api.example.com</b>. ChatGPT and Claude only connect to public HTTPS URLs.",
+   "A reverse proxy (nginx, Caddy, Traefik, a cloud load balancer) that does not buffer streamed responses on /mcp and /sse."])
 H2("2.2 Configure the backend")
-T("Set these on the Go backend and restart it:")
+T("The MCP server is on by default. These settings matter for AI connections; set them on the backend and restart it:")
 TABLE(["Variable", "Value", "Why"], [
-    ["OAUTH_MCP_CLIENT_SECRET", "a long random string", "Rotates the secret of the seeded <b>truerp-mcp-client</b> (used by local stdio logins). Never keep the development default in production."],
-    ["OAUTH_DCR_ENABLED", "true (default)", "Lets ChatGPT, Claude and Gemini register themselves. Registered clients can only use the sign-in (authorization code) flow."],
-    ["OAUTH_ISSUER_URL", "https://api.example.com (optional)", "Issuer printed in the backend's own metadata when it is reached directly."],
     ["JWT_SECRET", "a long random string", "Signs all tokens. Required in production."],
-], [0.28, 0.25, 0.47], mono_cols=(0,))
-H2("2.3 Run with Docker (recommended)")
+    ["MCP_PUBLIC_URL", "https://api.example.com", "Exact public origin, no trailing slash, used in the OAuth metadata. Default: from the Host / X-Forwarded-* headers."],
+    ["OAUTH_DCR_ENABLED", "true (default)", "Lets ChatGPT, Claude and Gemini register themselves. Registered clients can only use the sign-in (authorization code) flow."],
+    ["OAUTH_ISSUER_URL", "https://api.example.com (optional)", "Issuer in the OAuth metadata, if it differs from the request host."],
+    ["OAUTH_MCP_CLIENT_SECRET", "a long random string", "Rotates the secret of the seeded <b>truerp-mcp-client</b>. Never keep the development default in production."],
+    ["TRUERP_APP_URL", "https://app.example.com (optional)", "Frontend origin for links in search results."],
+    ["MCP_TOOLSETS / MCP_READ_ONLY", "optional", "Server-wide default tool filter; each connection can narrow it further."],
+    ["MCP_ENABLED", "true (default)", "Set to false to switch the MCP endpoints off."],
+], [0.3, 0.25, 0.45], mono_cols=(0,))
+T("The full list (page size, result and file limits, timeouts, sessions) is in <b>backend/.env.example</b>.")
+H2("2.3 Reverse proxy (nginx)")
+T("Add a location for the MCP endpoints to the backend's existing server block, so streamed responses are not buffered:")
 CODE("""
-cd mcp-server
-cp .env.example .env           # then edit TRUERP_API_URL and MCP_PUBLIC_URL
-docker build -t truerp-mcp-server:2.0.0 .
-docker run -d --name truerp-mcp --restart unless-stopped \\
-  --env-file .env -p 127.0.0.1:8089:8089 truerp-mcp-server:2.0.0
-curl -s http://127.0.0.1:8089/health      # {"status":"ok","version":"2.0.0",...}
-curl -s http://127.0.0.1:8089/ready       # also checks the backend
-""")
-T("Minimum <b>.env</b>:")
-CODE("""
-TRUERP_API_URL=http://truerp-backend:8088      # internal backend URL
-MCP_PUBLIC_URL=https://mcp.example.com         # exact public origin, no trailing slash
-TRUERP_APP_URL=https://app.example.com         # optional: links in search results
-""")
-H2("2.4 Run with Node")
-CODE("""
-cd mcp-server
-npm ci && npm run build && npm test           # tests run against a local fake backend
-TRUERP_API_URL=http://127.0.0.1:8088 MCP_PUBLIC_URL=https://mcp.example.com \\
-  node dist/index.js --transport http --port 8089 --host 127.0.0.1
-""")
-T("Run it under a process manager (systemd, pm2) for restarts. The server shuts down gracefully on SIGTERM.")
-H2("2.5 Reverse proxy (nginx)")
-CODE("""
-server {
-  listen 443 ssl http2;
-  server_name mcp.example.com;
-  # ssl_certificate ... ; ssl_certificate_key ... ;
-
-  location / {
-    proxy_pass http://127.0.0.1:8089;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_buffering off;              # required for /mcp and /sse streams
-    proxy_cache off;
-    proxy_read_timeout 1h;
-    client_max_body_size 30m;         # file uploads from chat
-  }
+location ~ ^/(mcp|sse|messages)$ {
+  proxy_pass http://127.0.0.1:8088;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_buffering off;              # required for /mcp and /sse streams
+  proxy_cache off;
+  proxy_read_timeout 1h;
+  client_max_body_size 30m;         # file uploads from chat
 }
 """)
-NOTE("<b>Quick public test without a domain:</b> <font name='Mono'>cloudflared tunnel --url http://localhost:8089</font> prints an https://….trycloudflare.com URL. "
-     "Set MCP_PUBLIC_URL to it and restart the MCP server. Use a fixed hostname for anything long-lived: connectors remember the URL.")
-H2("2.6 Verify the deployment")
+NOTE("<b>Quick public test without a domain:</b> <font name='Mono'>cloudflared tunnel --url http://localhost:8088</font> prints an https://….trycloudflare.com URL. "
+     "Set MCP_PUBLIC_URL to it and restart the backend. Use a fixed hostname for anything long-lived: connectors remember the URL.")
+H2("2.4 Verify the deployment")
 CODE("""
-curl -s https://mcp.example.com/health
-curl -s https://mcp.example.com/.well-known/oauth-protected-resource
-curl -s https://mcp.example.com/.well-known/oauth-authorization-server
-curl -si -X POST https://mcp.example.com/mcp \\
+curl -s https://api.example.com/health
+curl -s https://api.example.com/.well-known/oauth-protected-resource
+curl -s https://api.example.com/.well-known/oauth-authorization-server
+curl -si -X POST https://api.example.com/mcp \\
      -H 'Content-Type: application/json' -d '{}' | grep -i www-authenticate
 # WWW-Authenticate: Bearer realm="truerp-mcp",
-#   resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", ...
+#   resource_metadata="https://api.example.com/.well-known/oauth-protected-resource", ...
 """)
 T("All URLs in the metadata must start with your public https origin. If they show http:// or an internal host, set "
-  "<b>MCP_PUBLIC_URL</b> (or fix the proxy's X-Forwarded-* headers).")
-H2("2.7 Scaling")
-B(["One container handles many users; each connection is an MCP session held in memory (idle sessions close after 30 minutes).",
-   "Several replicas: either enable sticky sessions on the <b>Mcp-Session-Id</b> header, or set <b>MCP_STATELESS=true</b> so any replica can serve any request (Streamable HTTP only).",
+  "<b>MCP_PUBLIC_URL</b> and <b>OAUTH_ISSUER_URL</b> (or fix the proxy's X-Forwarded-* headers).")
+H2("2.5 Scaling")
+B(["Each connection is an MCP session held in the backend's memory (idle sessions close after 30 minutes).",
+   "Several backend replicas: set <b>MCP_STATELESS=true</b> so any replica can serve any request on <b>/mcp</b>. This server never sends messages on its own, so nothing is lost. The legacy <b>/sse</b> transport always needs sessions: with several replicas, use /mcp, or make the load balancer sticky on the sessionId.",
    "Clients reconnect automatically after a restart: an unknown session returns 404 and the client re-initializes."])
 
 # ---------------------------------------------------------------- 3 security
 H1("3. Security model")
 H2("3.1 How a connection is authorized")
 STEPS(["The AI client calls <b>/mcp</b> without a token and receives <b>401</b> with a <b>resource_metadata</b> link (RFC 9728).",
-       "It reads the metadata, finds the authorization server (the MCP host itself) and registers as an OAuth client (RFC 7591).",
+       "It reads the metadata, finds the authorization server (the TruERP backend, on the same host) and registers as an OAuth client (RFC 7591).",
        "It opens the TruERP sign-in page in the user's browser. The user enters their TruERP e-mail, password and 2FA code, ticks the permissions to grant and clicks <b>Authorize</b>.",
        "The client exchanges the code (with PKCE) for a 1-hour access token and a refresh token, then calls tools with <b>Authorization: Bearer</b>.",
        "Every tool call reaches the TruERP API with that user's token; TruERP permissions, store scoping and the audit log apply."])
@@ -312,7 +299,7 @@ H2("3.3 Protections built in")
 B(["Redirect URIs must be registered; codes are single-use (a replayed code revokes the grant) and expire in 10 minutes; public clients must use PKCE S256.",
    "Refresh tokens are bound to their client and rotate on every use; access tokens last 1 hour.",
    "Client secrets are stored hashed and shown once. <b>client_credentials</b> is only issued to confidential clients bound to a specific user — never to an anonymous admin.",
-   "The MCP server always requires a bearer token; an MCP session is bound to the user who opened it, and requests on it with another user's token get 403.",
+   "The MCP endpoints always require a bearer token; an MCP session is bound to the user who opened it, and requests on it with another user's token get 403.",
    "Agent platforms get special scopes that open nothing on their own: <b>customer</b> (one verified customer's portal, chapter 9) and <b>staff_chat</b> (the staff member who linked the chat, chapter 10).",
    "Tool annotations (read-only, destructive, idempotent) let ChatGPT and Claude ask for confirmation before changes.",
    "The consent page cannot be framed (clickjacking) and sign-in attempts are rate-limited."])
@@ -320,7 +307,6 @@ H2("3.4 Recommendations")
 B(["Connect assistants with the least privilege that works: <b>read</b> for analysis, <b>read + write</b> for staff who create documents.",
    "For shared or customer-facing agents, use a dedicated low-privilege TruERP user (see section 8).",
    "Prompt injection is real: content in invoices, notes or e-mails can try to steer an assistant. Keep destructive tools behind confirmation and prefer <b>?readonly=true</b> where writes are not needed.",
-   "Never set <b>MCP_ALLOW_ANONYMOUS=true</b> on a reachable server; it lets token-less requests use the server's own credentials.",
    "Revoke access by deleting the client in TruERP (DELETE /api/v1/oauth/clients/&lt;id&gt;) or by removing the connector in the AI app."])
 
 # ---------------------------------------------------------------- 4 ChatGPT
@@ -332,12 +318,12 @@ H2("4.1 Create the connector")
 STEPS(["Open <b>ChatGPT → Settings → Apps &amp; Connectors → Advanced settings</b> and turn on <b>Developer mode</b>.",
        "Back in <b>Apps &amp; Connectors</b>, click <b>Create</b> (or <b>Add custom connector</b>).",
        "Fill in: <b>Name</b> TruERP · <b>Description</b> “Billing, inventory and accounting for our business” · <b>MCP server URL</b> "
-       + code("https://mcp.example.com/mcp?toolsets=essentials") + " · <b>Authentication</b> OAuth.",
+       + code("https://api.example.com/mcp?toolsets=essentials") + " · <b>Authentication</b> OAuth.",
        "Leave the OAuth client fields empty: ChatGPT registers itself automatically (dynamic client registration). Accept the custom-connector warning and click <b>Create</b>.",
        "ChatGPT opens the TruERP sign-in page. Sign in, keep <b>read</b> and <b>write</b> ticked (tick <b>admin</b> only if needed) and click <b>Authorize</b>.",
        "The connector shows as connected and lists its tools."])
 NOTE("Start with <b>?toolsets=essentials</b> (55 tools). ChatGPT picks tools more reliably from a short list. Create a second connector, e.g. "
-     "<font name='Mono'>…/mcp?toolsets=reports,gst</font>, for specialised work rather than exposing all 723 tools at once.")
+     "<font name='Mono'>…/mcp?toolsets=reports,gst</font>, for specialised work rather than exposing all %d tools at once." % (N_TOOLS - 13))
 H2("4.2 Use it in a chat")
 STEPS(["Start a new chat, open the <b>+</b> / tools menu, choose <b>Developer mode</b> (or <b>More</b>) and enable the <b>TruERP</b> connector.",
        "Ask in plain language. ChatGPT chooses tools, shows each call, and asks for confirmation before tools that change data.",
@@ -362,7 +348,7 @@ T("Add " + code("&amp;readonly=true") + " to the URL to hide every tool that can
   "The two controls are independent: the URL limits what the model sees, the scope limits what the token can do.")
 H2("4.5 Alternative: Custom GPT Actions")
 T("Custom GPTs cannot use MCP. A small REST schema for <b>GPT Actions</b> (dashboard, invoices, parties, products, low stock, payments, P&amp;L) is "
-  "served at " + code("https://mcp.example.com/openapi.json") + " with the backend URL from <b>TRUERP_PUBLIC_API_URL</b>. It needs the backend to be public.")
+  "served at " + code("https://api.example.com/openapi.json") + " with the backend URL from <b>TRUERP_PUBLIC_API_URL</b>. It needs the backend to be public.")
 STEPS(["Create an OAuth client in TruERP (super admin) with grant types authorization_code,refresh_token and a temporary redirect URI.",
        "In the GPT editor: <b>Configure → Actions → Create new action → Import from URL</b> → the /openapi.json URL.",
        "<b>Authentication → OAuth</b>: client id and secret from step 1, authorization URL "
@@ -375,7 +361,7 @@ NOTE("Prefer the MCP connector: it exposes far more tools, handles file download
 H1("5. Connecting Claude")
 H2("5.1 claude.ai, Claude Desktop and mobile (custom connector)")
 STEPS(["Open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>. On Team and Enterprise plans an owner may need to add it under the organisation's connector settings first.",
-       "Name: <b>TruERP</b>. Remote MCP server URL: " + code("https://mcp.example.com/mcp?toolsets=essentials") + ".",
+       "Name: <b>TruERP</b>. Remote MCP server URL: " + code("https://api.example.com/mcp?toolsets=essentials") + ".",
        "Leave the advanced OAuth client id/secret empty (Claude registers itself), then click <b>Add</b> and <b>Connect</b>.",
        "Sign in on the TruERP page and authorize. The connector is then available in Claude on the web, desktop and mobile apps."])
 T("In a chat, enable TruERP from the tools/connectors menu and ask your question. Claude asks for approval before tools that change data; "
@@ -394,29 +380,12 @@ curl -X POST https://api.example.com/api/v1/oauth/clients \\
 """)
 H2("5.3 Claude Code")
 CODE("""
-claude mcp add --transport http truerp "https://mcp.example.com/mcp?toolsets=essentials"
+claude mcp add --transport http truerp "https://api.example.com/mcp?toolsets=essentials"
 # then inside Claude Code run /mcp, select truerp and choose Authenticate
 """)
-H2("5.4 Claude Desktop with a local server (stdio)")
-T("For a single user on one computer you can also let Claude Desktop start the server locally. Edit "
-  "<b>claude_desktop_config.json</b> (Settings → Developer → Edit Config):")
-CODE("""
-{
-  "mcpServers": {
-    "truerp": {
-      "command": "node",
-      "args": ["/absolute/path/to/billbook_clone/mcp-server/dist/index.js"],
-      "env": {
-        "TRUERP_API_URL": "https://api.example.com",
-        "TRUERP_EMAIL": "you@example.com",
-        "TRUERP_PASSWORD": "<password>",
-        "MCP_TOOLSETS": "essentials"
-      }
-    }
-  }
-}
-""")
-NOTE("Local stdio stores the password in a file on that computer. Prefer the remote connector for anything shared.", "warn")
+H2("5.4 Claude Desktop")
+T("Claude Desktop uses the same remote custom connector as claude.ai (5.1). There is no local (stdio) TruERP server to install: "
+  "the MCP server runs inside the backend, and the password never has to be stored on the computer.")
 
 # ---------------------------------------------------------------- 6 Gemini
 H1("6. Connecting Gemini")
@@ -426,7 +395,7 @@ CODE("""
 {
   "mcpServers": {
     "truerp": {
-      "httpUrl": "https://mcp.example.com/mcp?toolsets=essentials",
+      "httpUrl": "https://api.example.com/mcp?toolsets=essentials",
       "timeout": 60000
     }
   }
@@ -434,19 +403,9 @@ CODE("""
 """)
 T("Start <b>gemini</b> and run " + code("/mcp auth truerp") + ". The CLI discovers the OAuth server, registers, and opens the TruERP sign-in page. "
   + code("/mcp") + " then lists the connected tools. TruERP's tool schemas contain no <i>$ref</i> pointers, which Gemini's function calling rejects.")
-H2("6.2 Gemini CLI with a local server")
-CODE("""
-{
-  "mcpServers": {
-    "truerp": {
-      "command": "node",
-      "args": ["/absolute/path/to/mcp-server/dist/index.js"],
-      "env": { "TRUERP_API_URL": "https://api.example.com", "TRUERP_EMAIL": "you@example.com",
-               "TRUERP_PASSWORD": "<password>", "MCP_TOOLSETS": "essentials" }
-    }
-  }
-}
-""")
+H2("6.2 Clients that only support stdio")
+T("A client that can only launch local (stdio) servers can reach the remote server through a bridge such as "
+  + code("npx mcp-remote https://api.example.com/mcp") + ", which handles the OAuth sign-in in the browser.")
 H2("6.3 Gemini in your own application")
 T("The Gemini API does not connect to MCP servers by itself: your application runs an MCP client (the official SDKs and the Google "
   "Gen AI SDK provide one) or uses Goosebot, which already supports Gemini models with MCP tools (section 8). Authenticate with a "
@@ -455,8 +414,8 @@ T("The Gemini API does not connect to MCP servers by itself: your application ru
 # ---------------------------------------------------------------- 7 other clients
 H1("7. Other MCP clients")
 TABLE(["Client", "Configuration"], [
-    ["Cursor", "Settings → MCP → Add server, or .cursor/mcp.json: {\"mcpServers\":{\"truerp\":{\"url\":\"https://mcp.example.com/mcp?toolsets=essentials\"}}} — sign in when prompted."],
-    ["VS Code (Copilot agent mode)", ".vscode/mcp.json: {\"servers\":{\"truerp\":{\"type\":\"http\",\"url\":\"https://mcp.example.com/mcp\"}}}"],
+    ["Cursor", "Settings → MCP → Add server, or .cursor/mcp.json: {\"mcpServers\":{\"truerp\":{\"url\":\"https://api.example.com/mcp?toolsets=essentials\"}}} — sign in when prompted."],
+    ["VS Code (Copilot agent mode)", ".vscode/mcp.json: {\"servers\":{\"truerp\":{\"type\":\"http\",\"url\":\"https://api.example.com/mcp\"}}}"],
     ["MCP Inspector (testing)", "npx @modelcontextprotocol/inspector → transport Streamable HTTP → URL …/mcp → Open Auth Settings → Quick OAuth Flow."],
     ["Any SDK client", "Streamable HTTP at /mcp with Authorization: Bearer &lt;token&gt;; legacy clients may use /sse (+ POST /messages?sessionId=…)."],
 ], [0.25, 0.75])
@@ -481,10 +440,10 @@ curl -X POST https://api.example.com/api/v1/oauth/clients \\
 """)
 T("3. Check the token belongs to the bot user and carries the expected scope:")
 CODE("""
-curl -s -X POST https://mcp.example.com/oauth/token \\
+curl -s -X POST https://api.example.com/api/v1/oauth/token \\
   -d grant_type=client_credentials -d client_id=goosebot -d client_secret=<secret>
 # -> {"access_token":"eyJ…","expires_in":3600,"scope":"read",...}
-curl -s https://mcp.example.com/oauth/userinfo \\
+curl -s https://api.example.com/api/v1/oauth/userinfo \\
   -H "Authorization: Bearer eyJ…"
 """)
 T("Use <b>\"scopes\":\"read write\"</b> only for internal bots that must create documents. Rotate the secret any time with "
@@ -494,9 +453,9 @@ T("<b>Settings → MCP servers → Add MCP server</b>:")
 TABLE(["Field", "Value"], [
     ["Name", "TruERP"],
     ["Transport", "Auto-detect (Streamable HTTP)"],
-    ["Server URL", "https://mcp.example.com/mcp?toolsets=essentials — add &amp;readonly=true for customer-facing bots"],
+    ["Server URL", "https://api.example.com/mcp?toolsets=essentials — add &amp;readonly=true for customer-facing bots"],
     ["Authentication", "OAuth 2.0 client credentials"],
-    ["Token URL", "https://mcp.example.com/oauth/token (or the backend's /api/v1/oauth/token)"],
+    ["Token URL", "https://api.example.com/api/v1/oauth/token"],
     ["Client ID / secret", "goosebot / the secret from 8.1"],
     ["Scope", "read (enforced: the token cannot change data)"],
     ["Custom headers", "Optional X-Store-ID: &lt;store-uuid&gt; for super-admin service users"],
@@ -505,8 +464,8 @@ TABLE(["Field", "Value"], [
 T("Click <b>Connect</b>: you should see <b>Connected · truerp-mcp-server 2.0.0 · Streamable HTTP · 55 tools</b>. Goosebot renews the "
   "1-hour token automatically. Use <b>Tools → Run tool</b> on get_dashboard_stats to check data comes back.")
 NOTE("Goosebot blocks private addresses by default. In production use the public https URL. For a self-hosted single-tenant install "
-     "with the MCP server on the same network, set <font name='Mono'>ALLOW_PRIVATE_NETWORK_FETCH=true</font> on Goosebot's API and worker "
-     "and use e.g. http://host.docker.internal:8089/mcp.")
+     "with TruERP on the same network, set <font name='Mono'>ALLOW_PRIVATE_NETWORK_FETCH=true</font> on Goosebot's API and worker "
+     "and use e.g. http://host.docker.internal:8088/mcp.")
 H2("8.3 Choose tools per bot")
 T("On the bot's <b>Tools</b> tab: <b>MCP tools → Add MCP server → TruERP</b>, set the prefix <b>erp_</b> and tick only what the bot needs "
   "(Goosebot allows up to 60 MCP tools per bot). The staff toolsets act as the service user and can see every customer, so use them only for "
@@ -565,8 +524,8 @@ curl -X POST https://api.example.com/api/v1/oauth/clients \\
 """)
 T("A token from this client is rejected by every staff endpoint (403); it can only be exchanged for one customer's portal token.")
 H2("9.4 Set up Goosebot")
-STEPS(["<b>Settings → MCP servers → Add</b>: URL " + code("https://mcp.example.com/mcp?toolsets=customer") + ", OAuth client credentials "
-       + code("goosebot-customers") + " / secret, token URL " + code("https://mcp.example.com/oauth/token") + ".",
+STEPS(["<b>Settings → MCP servers → Add</b>: URL " + code("https://api.example.com/mcp?toolsets=customer") + ", OAuth client credentials "
+       + code("goosebot-customers") + " / secret, token URL " + code("https://api.example.com/api/v1/oauth/token") + ".",
        "On the bot's <b>Tools</b> tab, add that server and tick the my_* tools below. On <b>each</b> tool pin <font name='Mono'>customer_identity</font> = "
        + code("{{contact.verified_identity}}") + ".",
        "Under built-in tools, switch on <b>Ask to verify phone</b> (request_phone_number) so the bot can show the Telegram button.",
@@ -635,8 +594,8 @@ curl -X POST https://api.example.com/api/v1/oauth/clients \\
        "user_id": "<service-user-uuid>", "store_id": "<store-uuid>"}'
 """)
 H2("10.3 Set up Goosebot")
-STEPS(["<b>Settings → MCP servers → Add</b>: URL " + code("https://mcp.example.com/mcp?toolsets=essentials") + ", OAuth client credentials "
-       + code("goosebot-staff") + " / secret, token URL " + code("https://mcp.example.com/oauth/token") + ".",
+STEPS(["<b>Settings → MCP servers → Add</b>: URL " + code("https://api.example.com/mcp?toolsets=essentials") + ", OAuth client credentials "
+       + code("goosebot-staff") + " / secret, token URL " + code("https://api.example.com/api/v1/oauth/token") + ".",
        "Under <b>Headers</b> add " + code("X-Chat-Identity") + " with the value " + code("{{contact.verified_identity}}") + ". Goosebot fills it from the channel-verified "
        "identity only, and leaves it out where there is none (playground, web chat).",
        "On the bot's <b>Tools</b> tab tick the tools your team needs (keep it under about 25) plus <b>link_my_chat</b>, <b>unlink_my_chat</b> and <b>my_chat_access</b>. Don't pin anything.",
@@ -678,7 +637,7 @@ B(["Verified on a local TruERP backend: an unlinked chat was refused; a manager 
 H1("11. Reference")
 H2("11.1 Connection URL options")
 TABLE(["Parameter", "Example", "Effect"], [
-    ["toolsets", "?toolsets=essentials,gst", "Only these toolsets or presets (default: all 723 staff tools; customer and staff_chat are opt-in)"],
+    ["toolsets", "?toolsets=essentials,gst", "Only these toolsets or presets (default: all " + str(N_TOOLS - 13) + " staff tools; customer and staff_chat are opt-in)"],
     ["readonly", "?readonly=true", "Hide every tool that can change data"],
     ["include", "?toolsets=essentials&amp;include=export_stock_report_pdf", "Add individual tools"],
     ["exclude", "?exclude=delete_invoice,delete_party", "Remove individual tools"],
@@ -696,29 +655,24 @@ TABLE(["Path", "Purpose"], [
     ["/sse, /messages", "Legacy HTTP+SSE MCP transport"],
     ["/.well-known/oauth-protected-resource", "RFC 9728 metadata (also …/mcp suffix)"],
     ["/.well-known/oauth-authorization-server", "RFC 8414 metadata (also openid-configuration)"],
-    ["/oauth/authorize, /oauth/token, /oauth/register, /oauth/revoke, /oauth/userinfo", "Proxied to the backend's /api/v1/oauth/*"],
-    ["/health, /ready", "Liveness; readiness including the backend"],
+    ["/api/v1/oauth/authorize, /token, /register, /revoke, /userinfo", "The backend's own OAuth 2.0 endpoints"],
+    ["/health", "Backend liveness (database included)"],
     ["/openapi.json", "ChatGPT Custom GPT Actions schema"],
 ], [0.5, 0.5], mono_cols=(0,))
 H2("11.4 MCP server environment variables")
+T("Set on the backend (see <b>backend/.env.example</b>):")
 TABLE(["Variable", "Default", "Purpose"], [
-    ["TRUERP_API_URL", "http://localhost:8088", "Backend URL"],
-    ["MCP_TRANSPORT / --transport", "stdio", "stdio or http"],
-    ["MCP_PORT, MCP_HOST", "8089, 0.0.0.0", "Listen address"],
+    ["MCP_ENABLED", "true", "Serve /mcp, /sse and /messages"],
     ["MCP_PUBLIC_URL", "(Host / X-Forwarded-*)", "Exact public https origin — set in production"],
     ["MCP_TOOLSETS, MCP_READ_ONLY", "all, false", "Server-wide defaults (connections can narrow them)"],
     ["MCP_INCLUDE_TOOLS, MCP_EXCLUDE_TOOLS", "—", "Server-wide include / exclude lists"],
     ["MCP_DEFAULT_PAGE_SIZE", "25", "per_page applied to list tools when omitted"],
-    ["MCP_STATELESS", "false", "No sessions: any replica serves any request"],
+    ["MCP_STATELESS", "false", "No sessions on /mcp: any replica serves any request"],
     ["MCP_SESSION_TTL_MINUTES, MCP_MAX_SESSIONS", "30, 1000", "Session housekeeping"],
-    ["MCP_CORS_ORIGINS", "*", "Browser origins (ChatGPT/Claude call server-to-server)"],
     ["MCP_MAX_RESULT_CHARS / _DOWNLOAD_MB / _UPLOAD_MB", "60000 / 10 / 20", "Result and file size limits"],
+    ["MCP_MAX_BODY_MB, MCP_TOOL_TIMEOUT_MS", "30, 60000", "Request size; per-tool time limit"],
     ["TRUERP_APP_URL", "—", "Web app base for search/fetch links"],
-    ["TRUERP_PUBLIC_API_URL", "—", "Backend URL written into /openapi.json"],
-    ["MCP_ALLOW_ANONYMOUS", "false", "Development only"],
-    ["TRUERP_EMAIL / _PASSWORD / _TOTP_CODE", "—", "stdio login"],
-    ["TRUERP_OAUTH_TOKEN / _REFRESH_TOKEN / _CLIENT_ID / _CLIENT_SECRET", "—", "stdio alternatives to a password"],
-    ["TRUERP_STORE_ID, TRUERP_TIMEOUT_MS", "—, 60000", "stdio store; backend call timeout"],
+    ["TRUERP_PUBLIC_API_URL", "(MCP_PUBLIC_URL)", "Backend URL written into /openapi.json"],
 ], [0.42, 0.2, 0.38], mono_cols=(0, 1))
 H2("11.5 OAuth client administration")
 TABLE(["Request", "Purpose"], [
@@ -762,7 +716,7 @@ TABLE(["Symptom", "Cause and fix"], [
 story.append(PageBreak())
 H1("Appendix A. Tool catalogue")
 T("Every tool, grouped by toolset. <b>R</b> = read-only, <b>W</b> = changes data, <b>D</b> = destructive (cannot be undone; clients ask for confirmation). "
-  "Generated from the server with " + code("node dist/index.js --list-tools") + ".")
+  "Generated from the catalogue built into the backend (" + code("backend/mcp/catalog") + ").")
 by = {}
 for t in cat["tools"]: by.setdefault(t["toolset"], []).append(t)
 for ts in cat["toolsets"]:
@@ -780,7 +734,7 @@ for ts in cat["toolsets"]:
     story.append(t)
 
 H1("Appendix B. Essentials preset")
-T("The 55 tools exposed by <b>?toolsets=essentials</b>, the recommended starting point for ChatGPT, Claude and Gemini:")
+T("The %d tools exposed by" % N_ESS + " <b>?toolsets=essentials</b>, the recommended starting point for ChatGPT, Claude and Gemini:")
 story.append(Paragraph(", ".join(cat["essentials"]), st["cat"]))
 
 doc.multiBuild(story)

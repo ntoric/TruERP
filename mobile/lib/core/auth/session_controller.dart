@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
@@ -16,6 +18,10 @@ class SessionController extends AsyncNotifier<Session?> {
   Future<Session?> build() async {
     final holder = ref.read(authTokenHolderProvider);
     holder.onUnauthorized = _handleUnauthorized;
+    holder.onForbidden = reloadPermissions;
+    // Like the web app, pick up role changes when the user comes back.
+    final life = AppLifecycleListener(onResume: reloadPermissions);
+    ref.onDispose(life.dispose);
     final token = await ref.read(secureStorageProvider).read(key: _kTokenKey);
     if (token == null || token.isEmpty) return null;
     holder.token = token;
@@ -138,6 +144,42 @@ class SessionController extends AsyncNotifier<Session?> {
     if (current == null) return;
     state = await AsyncValue.guard(() => _loadSession(current.token));
   }
+
+  DateTime? _lastReload;
+
+  /// Reloads the profile in the background so menus follow role changes made
+  /// while signed in (on resume, and when the server refuses something).
+  /// Throttled; a failure keeps the current session.
+  Future<void> reloadPermissions() async {
+    final current = state.asData?.value;
+    if (current == null) return;
+    final now = DateTime.now();
+    final last = _lastReload;
+    if (last != null && now.difference(last) < const Duration(seconds: 10)) {
+      return;
+    }
+    _lastReload = now;
+    final Session fresh;
+    try {
+      fresh = await _loadSession(current.token);
+    } catch (_) {
+      return;
+    }
+    // Signed out, switched store or account meanwhile: that state wins.
+    if (!identical(state.asData?.value, current)) return;
+    if (_sameAccess(current, fresh)) return;
+    state = AsyncData(fresh);
+  }
+
+  static bool _sameAccess(Session a, Session b) =>
+      a.user.role == b.user.role &&
+      a.user.mustChangePassword == b.user.mustChangePassword &&
+      setEquals(a.user.permissions, b.user.permissions) &&
+      a.activeStoreId == b.activeStoreId &&
+      listEquals(
+        [for (final s in a.stores) s.id],
+        [for (final s in b.stores) s.id],
+      );
 
   Future<void> setPassword(String newPassword) async {
     await _api.post('/auth/set-password', body: {'new_password': newPassword});

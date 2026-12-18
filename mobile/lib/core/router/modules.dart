@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/permissions.dart';
 import '../auth/session.dart';
 
 /// One destination in the module hub. Mirrors
@@ -12,7 +13,6 @@ class AppModule {
     required this.route,
     this.phase = 0,
     this.superAdminOnly = false,
-    this.userManagementOnly = false,
     this.keywords = '',
   });
 
@@ -26,15 +26,18 @@ class AppModule {
   /// Roadmap phase this module ships in (see ROADMAP.md).
   final int phase;
   final bool superAdminOnly;
-  final bool userManagementOnly;
   final String keywords;
 
   bool get isBuilt => builtPhases.contains(phase);
 
+  /// Where tapping the module goes: its route when built, else the
+  /// placeholder.
+  String get target => isBuilt ? route : '/m/$id';
+
   bool visibleTo(AppUser? user) {
-    if (superAdminOnly && !(user?.isSuperAdmin ?? false)) return false;
-    if (userManagementOnly && !(user?.canManageUsers ?? false)) return false;
-    return true;
+    if (user == null) return false;
+    if (superAdminOnly && !user.isSuperAdmin) return false;
+    return user.canOpen(target);
   }
 }
 
@@ -422,7 +425,6 @@ const moduleGroups = <ModuleGroup>[
       icon: Icons.manage_accounts_rounded,
       route: '/users',
       phase: 10,
-      userManagementOnly: true,
     ),
     AppModule(
       id: 'stores',
@@ -438,7 +440,6 @@ const moduleGroups = <ModuleGroup>[
       icon: Icons.policy_rounded,
       route: '/audit',
       phase: 10,
-      superAdminOnly: true,
     ),
   ]),
 ];

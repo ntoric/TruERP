@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/payment.dart';
 import '../../../core/models/purchase.dart';
@@ -105,7 +106,9 @@ class PurchaseBillDetailScreen extends ConsumerWidget {
                 if (v == 'delete') _delete(context, ref, b);
               },
               itemBuilder: (_) => [
-                if (!b.isDraft && b.items.isNotEmpty)
+                if (!b.isDraft &&
+                    b.items.isNotEmpty &&
+                    ref.can('purchase_returns.create'))
                   const PopupMenuItem(
                     value: 'return',
                     child: ListTile(
@@ -113,7 +116,9 @@ class PurchaseBillDetailScreen extends ConsumerWidget {
                       title: Text('Return items'),
                     ),
                   ),
-                if (!b.isDraft && b.items.isNotEmpty)
+                if (!b.isDraft &&
+                    b.items.isNotEmpty &&
+                    ref.can('debit_notes.create'))
                   const PopupMenuItem(
                     value: 'debit',
                     child: ListTile(
@@ -121,13 +126,14 @@ class PurchaseBillDetailScreen extends ConsumerWidget {
                       title: Text('Debit note'),
                     ),
                   ),
-                const PopupMenuItem(
-                  value: 'vendor',
-                  child: ListTile(
-                    leading: Icon(Icons.storefront_outlined),
-                    title: Text('Open vendor'),
+                if (ref.canOpen('/parties'))
+                  const PopupMenuItem(
+                    value: 'vendor',
+                    child: ListTile(
+                      leading: Icon(Icons.storefront_outlined),
+                      title: Text('Open vendor'),
+                    ),
                   ),
-                ),
                 if (isSuperAdmin)
                   const PopupMenuItem(
                     value: 'delete',
@@ -144,7 +150,11 @@ class PurchaseBillDetailScreen extends ConsumerWidget {
           ],
         ],
       ),
-      bottomNavigationBar: b == null || b.isDraft || b.balanceDue <= 0.005
+      bottomNavigationBar:
+          b == null ||
+              b.isDraft ||
+              b.balanceDue <= 0.005 ||
+              !ref.can('payment_outs.create')
           ? null
           : SaveBar(
               label: 'Pay vendor',

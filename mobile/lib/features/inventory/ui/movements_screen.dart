@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/inventory.dart';
 import '../../../core/theme/app_theme.dart';
@@ -49,19 +50,24 @@ class _State extends ConsumerState<MovementsScreen> {
   String _q = '';
 
   /// Screen for a movement's source document, when mobile has one.
+  /// The source document, when there is one and the role can open it.
   String? _route(Movement m) {
     if (m.referenceId.isEmpty) return null;
-    return switch (m.referenceType) {
+    final route = switch (m.referenceType) {
       'invoice' => '/invoices/${m.referenceId}',
       'purchase_bill' => '/purchases/${m.referenceId}',
       'sales_return' => '/sales-returns/${m.referenceId}',
       'purchase_return' => '/purchase-returns/${m.referenceId}',
       _ => null,
     };
+    final user = ref.read(currentUserProvider);
+    return route != null && (user?.canOpen(route) ?? false) ? route : null;
   }
 
   @override
   Widget build(BuildContext context) {
+    // Rows link to documents only when the role can open them.
+    ref.watch(currentUserProvider);
     final rev = ref.watch(dataRevisionProvider);
     final store = ref.watch(activeStoreIdProvider);
     final summary = ref

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/party.dart';
 import '../../../core/theme/app_theme.dart';
@@ -80,7 +81,7 @@ class _PartiesScreenState extends ConsumerState<PartiesScreen> {
         message: _q.isEmpty && _balance == null
             ? 'Add your customers and vendors to start billing.'
             : null,
-        action: _q.isEmpty && _balance == null
+        action: _q.isEmpty && _balance == null && ref.canOpen('/parties/new')
             ? FilledButton.icon(
                 onPressed: () => context.push(
                   '/parties/new${_type == null ? '' : '?type=$_type'}',
@@ -103,13 +104,16 @@ class _PartiesScreenState extends ConsumerState<PartiesScreen> {
         automaticallyImplyLeading: !widget.isTab,
         actions: [if (widget.isTab) const AccountButton()],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add-party',
-        onPressed: () =>
-            context.push('/parties/new${_type == null ? '' : '?type=$_type'}'),
-        icon: const Icon(Icons.person_add_alt_rounded),
-        label: const Text('Add party'),
-      ),
+      floatingActionButton: ref.canOpen('/parties/new')
+          ? FloatingActionButton.extended(
+              heroTag: 'add-party',
+              onPressed: () => context.push(
+                '/parties/new${_type == null ? '' : '?type=$_type'}',
+              ),
+              icon: const Icon(Icons.person_add_alt_rounded),
+              label: const Text('Add party'),
+            )
+          : null,
       body: MasterDetail(
         list: list,
         detail: _selected == null
@@ -154,33 +158,38 @@ class _Header extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: _BalanceCard(
-                  label: 'To collect',
-                  amount: stats?.toCollect,
-                  color: StatusColors.success,
-                  icon: Icons.south_west_rounded,
-                  selected: balance == 'to_collect',
-                  onTap: () =>
-                      onBalance(balance == 'to_collect' ? null : 'to_collect'),
+          // Balances are hidden by the API without this permission.
+          if (ref.can('parties.balances')) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _BalanceCard(
+                    label: 'To collect',
+                    amount: stats?.toCollect,
+                    color: StatusColors.success,
+                    icon: Icons.south_west_rounded,
+                    selected: balance == 'to_collect',
+                    onTap: () => onBalance(
+                      balance == 'to_collect' ? null : 'to_collect',
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: Spacing.md),
-              Expanded(
-                child: _BalanceCard(
-                  label: 'To pay',
-                  amount: stats?.toPay,
-                  color: StatusColors.danger,
-                  icon: Icons.north_east_rounded,
-                  selected: balance == 'to_pay',
-                  onTap: () => onBalance(balance == 'to_pay' ? null : 'to_pay'),
+                const SizedBox(width: Spacing.md),
+                Expanded(
+                  child: _BalanceCard(
+                    label: 'To pay',
+                    amount: stats?.toPay,
+                    color: StatusColors.danger,
+                    icon: Icons.north_east_rounded,
+                    selected: balance == 'to_pay',
+                    onTap: () =>
+                        onBalance(balance == 'to_pay' ? null : 'to_pay'),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Spacing.md),
+              ],
+            ),
+            const SizedBox(height: Spacing.md),
+          ],
           SegmentedButton<String?>(
             showSelectedIcon: false,
             segments: const [
@@ -263,7 +272,7 @@ class _BalanceCard extends StatelessWidget {
 }
 
 /// Row used by party lists and the dashboard.
-class PartyTile extends StatelessWidget {
+class PartyTile extends ConsumerWidget {
   const PartyTile({
     super.key,
     required this.party,
@@ -275,7 +284,7 @@ class PartyTile extends StatelessWidget {
   final bool selected;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = party;
     final sub = [
       if (p.isVendor) 'Vendor' else 'Customer',
@@ -294,7 +303,9 @@ class PartyTile extends StatelessWidget {
         style: const TextStyle(fontWeight: FontWeight.w500),
       ),
       subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: p.balance.abs() < 0.005
+      trailing: !ref.can('parties.balances')
+          ? null
+          : p.balance.abs() < 0.005
           ? Text('Settled', style: context.text.labelSmall)
           : Column(
               mainAxisAlignment: MainAxisAlignment.center,

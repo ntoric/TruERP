@@ -7,17 +7,12 @@ import '../../core/router/modules.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/tokens.dart';
 import '../../shared/widgets/common.dart';
+import '../../shared/widgets/motion.dart';
 import '../../shared/widgets/paged_list.dart';
 import '../shell/account_sheet.dart';
 
 /// Opens a module: its real route once built, otherwise the placeholder.
-void openModule(BuildContext context, AppModule m) {
-  if (m.isBuilt) {
-    context.push(m.route);
-  } else {
-    context.push('/m/${m.id}');
-  }
-}
+void openModule(BuildContext context, AppModule m) => context.push(m.target);
 
 /// Every module, grouped like the web sidebar, with search.
 class MoreScreen extends ConsumerStatefulWidget {
@@ -95,8 +90,8 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               sliver: SliverToBoxAdapter(
                 child: Row(
                   children: [
-                    Icon(g.icon, size: 18, color: g.accent),
-                    const SizedBox(width: Spacing.sm),
+                    IconBadge(g.icon, color: g.accent, size: 26),
+                    const SizedBox(width: Spacing.sm + 2),
                     Text(
                       g.name.toUpperCase(),
                       style: context.text.labelMedium?.copyWith(
@@ -138,10 +133,11 @@ class _ModuleTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final soon = !module.isBuilt;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => openModule(context, module),
+    return Pressable(
+      onTap: () => openModule(context, module),
+      scale: 0.94,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(Spacing.sm),
           child: Column(
@@ -150,7 +146,7 @@ class _ModuleTile extends StatelessWidget {
               IconBadge(
                 module.icon,
                 color: soon ? accent.withValues(alpha: 0.55) : accent,
-                size: 42,
+                size: 44,
               ),
               const SizedBox(height: Spacing.sm),
               Text(

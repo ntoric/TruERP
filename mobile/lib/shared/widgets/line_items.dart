@@ -17,8 +17,10 @@ class LineItemsEditor extends StatelessWidget {
     required this.onChanged,
     required this.onAddProduct,
     this.onAddCustom,
+    this.onScan,
     this.showTax = false,
     this.showDiscount = true,
+    this.lockPrice = false,
     this.priceLabel = 'Price',
     this.emptyText = 'No items yet. Add products from your catalogue.',
   });
@@ -29,8 +31,14 @@ class LineItemsEditor extends StatelessWidget {
   final VoidCallback onChanged;
   final VoidCallback onAddProduct;
   final VoidCallback? onAddCustom;
+
+  /// Shows a Scan button that adds items by barcode / QR code.
+  final VoidCallback? onScan;
   final bool showTax;
   final bool showDiscount;
+
+  /// Keeps each line at its saved price (no permission to change prices).
+  final bool lockPrice;
   final String priceLabel;
   final String emptyText;
 
@@ -40,6 +48,7 @@ class LineItemsEditor extends StatelessWidget {
       line,
       showTax: showTax,
       showDiscount: showDiscount,
+      lockPrice: lockPrice,
       priceLabel: priceLabel,
     );
     if (ok == true) onChanged();
@@ -103,6 +112,14 @@ class LineItemsEditor extends StatelessWidget {
                 label: const Text('Add item'),
               ),
             ),
+            if (onScan != null) ...[
+              const SizedBox(width: Spacing.sm),
+              OutlinedButton.icon(
+                onPressed: onScan,
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+                label: const Text('Scan'),
+              ),
+            ],
             if (onAddCustom != null) ...[
               const SizedBox(width: Spacing.sm),
               OutlinedButton(
@@ -245,6 +262,7 @@ Future<bool?> showLineEditor(
   bool isNew = false,
   bool showTax = false,
   bool showDiscount = true,
+  bool lockPrice = false,
   String priceLabel = 'Price',
 }) => showModalBottomSheet<bool>(
   context: context,
@@ -254,6 +272,7 @@ Future<bool?> showLineEditor(
     isNew: isNew,
     showTax: showTax,
     showDiscount: showDiscount,
+    lockPrice: lockPrice,
     priceLabel: priceLabel,
   ),
 );
@@ -264,6 +283,7 @@ class _LineEditor extends StatefulWidget {
     required this.isNew,
     required this.showTax,
     required this.showDiscount,
+    required this.lockPrice,
     required this.priceLabel,
   });
 
@@ -271,6 +291,7 @@ class _LineEditor extends StatefulWidget {
   final bool isNew;
   final bool showTax;
   final bool showDiscount;
+  final bool lockPrice;
   final String priceLabel;
 
   @override
@@ -369,6 +390,8 @@ class _LineEditorState extends State<_LineEditor> {
                   NumberField(
                     controller: _price,
                     label: widget.priceLabel,
+                    readOnly: widget.lockPrice,
+                    helper: widget.lockPrice ? 'Saved price' : null,
                     onChanged: (_) => setState(() {}),
                     validator: (v) =>
                         Validators.number(v, required: true, field: 'Price'),

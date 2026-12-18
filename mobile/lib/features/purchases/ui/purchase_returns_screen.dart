@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/revision.dart';
+import '../../../core/auth/permissions.dart';
 import '../../../core/auth/session_controller.dart';
 import '../../../core/models/purchase.dart';
 import '../../../core/theme/app_theme.dart';
@@ -159,7 +160,7 @@ class PurchaseReturnDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(r?.number ?? 'Purchase return'),
         actions: [
-          if (r != null && r.isDraft)
+          if (r != null && r.isDraft && ref.can('purchase_returns.delete'))
             IconButton(
               tooltip: 'Delete draft',
               icon: const Icon(Icons.delete_outline),
@@ -167,7 +168,13 @@ class PurchaseReturnDetailScreen extends ConsumerWidget {
             ),
         ],
       ),
-      bottomNavigationBar: r == null || !r.isDraft
+      bottomNavigationBar:
+          r == null ||
+              !r.isDraft ||
+              !ref.canAny(const [
+                'purchase_returns.create',
+                'purchase_returns.update',
+              ])
           ? null
           : SaveBar(
               label: 'Process return',
