@@ -189,3 +189,7 @@ docker-compose.override.yml
 
 truerp-data
 truerp-data/*
+
+# Local database dumps
+db_backup/
+/*.sql
