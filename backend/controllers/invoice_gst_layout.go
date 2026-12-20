@@ -154,6 +154,28 @@ func stateNameAndCode(name, code string) string {
 	}
 }
 
+// supplyStateText renders the store's state (from business settings) as the
+// state of supply, "Tamil Nadu - 33", deriving whichever of name/code is
+// missing. Empty when the store has no state configured.
+func supplyStateText(business *models.Business) string {
+	if business == nil {
+		return ""
+	}
+	name := strings.TrimSpace(business.State)
+	code := businessStateCode(business)
+	if name == "" && code != "" {
+		name = utils.GetStateNameFromCode(code)
+	}
+	switch {
+	case name != "" && code != "":
+		return name + " - " + code
+	case code != "":
+		return code
+	default:
+		return name
+	}
+}
+
 // placeOfSupplyText renders the place of supply as "Maharashtra (27)" when a
 // state code is known, falling back to the buyer's state code, GSTIN prefix
 // and state name.

@@ -771,10 +771,6 @@ export default function SettingsPage() {
                       <Label htmlFor="pan">PAN Number</Label>
                       <Input id="pan" value={business.pan} onChange={(e) => handleChange('pan', e.target.value, setBusiness)} placeholder="AAAAA0000A" />
                     </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="state_code">State Code</Label>
-                      <Input id="state_code" value={business.state_code} onChange={(e) => handleChange('state_code', e.target.value, setBusiness)} placeholder="33" />
-                    </div>
                     <div className="space-y-2 sm:col-span-2">
                       <Label htmlFor="address">Address</Label>
                       <Input id="address" value={business.address} onChange={(e) => handleChange('address', e.target.value, setBusiness)} />
@@ -800,6 +796,9 @@ export default function SettingsPage() {
                         emptyMessage="No state found"
                         clearable
                       />
+                      <p className="text-xs text-muted-foreground">
+                        Printed as State of Supply on bills{business.state_code ? ` (${business.state} - ${business.state_code})` : ''}.
+                      </p>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="pincode">Pincode</Label>
